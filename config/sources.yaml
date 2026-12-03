@@ -1,0 +1,4 @@
+sources:
+  - kind: files
+    name: notification-docs
+    path: .

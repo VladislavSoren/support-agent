@@ -1,0 +1,10 @@
+sources:
+  - kind: files
+    name: notification-docs
+    path: .
+  - kind: database
+    name: support-regulations
+    table: knowledge_articles
+    id_column: id
+    title_column: title
+    text_column: body
