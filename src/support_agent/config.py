@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     max_tool_calls: int = Field(default=4, ge=2, le=10)
     search_limit: int = Field(default=4, ge=1, le=10)
     min_similarity: float = Field(default=0.25, ge=0, le=1)
+    relative_similarity: float = Field(default=0.8, ge=0, le=1)
     chunk_size: int = Field(default=1100, ge=100, le=5000)
     chunk_overlap: int = Field(default=150, ge=0, le=1000)
     demo_mode: bool = False

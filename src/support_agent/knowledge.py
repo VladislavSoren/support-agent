@@ -204,6 +204,8 @@ class KnowledgeService:
         if not query.strip() or len(query) > 4000 or not 1 <= limit <= 10:
             raise ValueError("Некорректный запрос поиска или лимит")
         with self.sessions() as db:
+            if db.bind.dialect.name == "postgresql":
+                db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
             state = db.get(IndexState, 1)
             if state is None or state.dimension == 0:
                 return []
@@ -228,18 +230,28 @@ class KnowledgeService:
                     (row, cosine(row.embedding, vector))
                     for row in db.scalars(select(KnowledgeChunk))
                 ]
-            hits = []
-            seen = set()
+            grouped = {}
             for row, score in sorted(rows, key=lambda pair: pair[1], reverse=True):
-                if score < self.settings.min_similarity or row.source_id in seen:
+                if score < self.settings.min_similarity:
                     continue
-                seen.add(row.source_id)
+                grouped.setdefault(row.source_id, []).append((row, score))
+            if not grouped:
+                return []
+            best_score = next(iter(grouped.values()))[0][1]
+            cutoff = max(
+                self.settings.min_similarity, best_score * self.settings.relative_similarity
+            )
+            hits = []
+            for fragments in grouped.values():
+                row, score = fragments[0]
+                if score < cutoff:
+                    continue
                 hits.append(
                     SourceHit(
                         source_id=row.source_id,
                         title=row.title,
                         locator=row.locator,
-                        text=row.content,
+                        text="\n\n".join(chunk.content for chunk, _ in fragments[:3]),
                         score=round(score, 5),
                     ).model_dump()
                 )

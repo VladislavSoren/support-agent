@@ -139,3 +139,50 @@ def test_database_identifier_is_not_sql(tmp_path):
     )
     with pytest.raises(ValueError, match="Недопустимое"):
         loader.load()
+
+
+def test_pdf_text_layer_keeps_page_reference(runtime_factory):
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+    runtime = runtime_factory()
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=300, height=300)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+        }
+    )
+    content = DecodedStreamObject()
+    content.set_data(b"BT /F1 12 Tf 20 250 Td (Status unknown means uncertain delivery) Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(content)
+    with (runtime.settings.knowledge_dir / "manual.pdf").open("wb") as target:
+        writer.write(target)
+    runtime.knowledge.ingest()
+    hits = runtime.knowledge.search("Status unknown means uncertain delivery")
+    assert hits[0]["source_id"] == "instructions:manual.pdf#page=1"
+    assert "страница 1" in hits[0]["locator"]
+
+
+def test_related_fragments_of_one_source_are_kept(runtime_factory):
+    runtime = runtime_factory()
+    runtime.settings.chunk_size = 180
+    runtime.settings.chunk_overlap = 20
+    path = runtime.settings.knowledge_dir / "delivery.md"
+    path.write_text(
+        "Статус unknown означает неопределённость результата доставки SMS.\n\n"
+        + "Общие сведения о доставке уведомления. " * 8
+        + "\n\nsms_network_outcome_unknown означает сетевой сбой при доставке SMS.",
+    )
+    runtime.knowledge.ingest()
+    result = runtime.knowledge.search("Статус unknown сетевой сбой доставки SMS")
+    assert len(result) == 1
+    assert "неопределённость" in result[0]["text"]
+    assert "sms_network_outcome_unknown" in result[0]["text"]

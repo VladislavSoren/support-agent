@@ -1,0 +1,138 @@
+import os
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+import httpx
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+from support_agent.config import Settings
+from support_agent.domain import CaseInput
+
+pytestmark = pytest.mark.postgres
+
+
+@pytest.fixture
+def pg_settings(tmp_path, monkeypatch):
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Запустите make test-postgres")
+    admin = create_engine(url)
+    schema = "test_" + uuid.uuid4().hex
+    with admin.begin() as db:
+        db.execute(text("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public"))
+        db.execute(text(f'CREATE SCHEMA "{schema}"'))
+    scoped_url = make_url(url).update_query_dict({"options": f"-csearch_path={schema},public"})
+    scoped = scoped_url.render_as_string(hide_password=False)
+    monkeypatch.setenv("SUPPORT_DATABASE_URL", scoped)
+    command.upgrade(Config("alembic.ini"), "head")
+    files = tmp_path / "knowledge"
+    files.mkdir()
+    (files / "delivery.md").write_text("Статус unknown означает неизвестный результат доставки SMS")
+    config = tmp_path / "sources.yaml"
+    config.write_text("sources:\n  - kind: files\n    name: instructions\n")
+    yield Settings(
+        _env_file=None,
+        database_url=scoped,
+        checkpoint_path=tmp_path / "unused.sqlite",
+        knowledge_dir=files,
+        sources_config=config,
+        chat_provider="demo",
+        embeddings_provider="demo",
+        embeddings_base_url="demo://test",
+        demo_mode=True,
+        min_similarity=0.05,
+    )
+    with admin.begin() as db:
+        db.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+    admin.dispose()
+
+
+def test_postgres_migrations_and_vector_search(pg_settings, runtime_factory):
+    runtime = runtime_factory(settings=pg_settings)
+    assert runtime.ready()["status"] == "ready"
+    assert runtime.knowledge.ingest()["chunks"] == 1
+    result = runtime.knowledge.search("Статус unknown доставка SMS")
+    assert result[0]["source_id"] == "instructions:delivery.md"
+    runtime.knowledge.ingest()
+    assert len(runtime.knowledge.search("Статус unknown доставка SMS")) == 1
+
+
+def test_postgres_approval_concurrency_between_runtimes(pg_settings, runtime_factory):
+    requests = []
+
+    def handler(request):
+        if request.method == "POST":
+            requests.append(request.headers["Idempotency-Key"])
+        return httpx.Response(
+            202,
+            json={
+                "notification_id": "created-1",
+                "status": "queued",
+                "attempts": [],
+            },
+        )
+
+    first = runtime_factory(settings=pg_settings, transport=httpx.MockTransport(handler))
+    case = first.cases.create(CaseInput(question="Проверь SMS"))
+    draft = first.actions.prepare(case["id"], "+79991234567", "Ответ готов")
+    second = runtime_factory(settings=pg_settings, transport=httpx.MockTransport(handler))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(
+            pool.map(
+                lambda service: service.approvals.decide(draft["id"], 1, True),
+                [first, second, first, second],
+            )
+        )
+    assert all(result["status"] == "submitted" for result in results)
+    assert len(requests) == 1
+    assert (
+        second.approvals.graph.get_state(
+            second.approvals.config(draft["id"]),
+        ).values["result"]["status"]
+        == "submitted"
+    )
+
+
+def test_postgres_index_survives_restart(pg_settings, runtime_factory):
+    first = runtime_factory(settings=pg_settings)
+    first.knowledge.ingest()
+    case = first.cases.create(CaseInput(question="Проверь SMS"))
+    second = runtime_factory(settings=pg_settings)
+    assert second.cases.get(case["id"])["status"] == "needs_input"
+    assert second.knowledge.search("Статус unknown доставка SMS")
+
+
+def test_postgres_search_uses_consistent_generation_during_reindex(
+    pg_settings,
+    runtime_factory,
+    monkeypatch,
+):
+    runtime = runtime_factory(settings=pg_settings)
+    runtime.knowledge.ingest()
+    read_started = threading.Event()
+    write_finished = threading.Event()
+    original_query = runtime.knowledge.embeddings.embed_query
+
+    def wait_for_reindex(query):
+        vector = original_query(query)
+        read_started.set()
+        assert write_finished.wait(10)
+        return vector
+
+    monkeypatch.setattr(runtime.knowledge.embeddings, "embed_query", wait_for_reindex)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(runtime.knowledge.search, "Статус unknown доставка SMS")
+        assert read_started.wait(10)
+        monkeypatch.setattr(
+            runtime.knowledge.embeddings,
+            "embed_documents",
+            lambda documents: [[1.0] * 128 for _ in documents],
+        )
+        runtime.knowledge.ingest()
+        write_finished.set()
+        assert pending.result(timeout=10)[0]["source_id"] == "instructions:delivery.md"
