@@ -1,0 +1,50 @@
+[
+  {
+    "id": "idempotency",
+    "question": "Как избежать повторной отправки уведомления при сетевом сбое? Что передавать в Idempotency-Key?",
+    "expected_sources": ["notification-docs:api-integration.md"],
+    "answerable": true
+  },
+  {
+    "id": "sent",
+    "question": "Что означает статус sent и подтверждает ли он доставку клиенту?",
+    "expected_sources": ["notification-docs:delivery-statuses.md"],
+    "answerable": true
+  },
+  {
+    "id": "unknown",
+    "question": "Что означает статус unknown и почему нельзя автоматически повторять SMS?",
+    "expected_sources": ["notification-docs:delivery-statuses.md"],
+    "answerable": true
+  },
+  {
+    "id": "accepted",
+    "question": "Ответ 202 на POST /v1/notifications означает фактическую доставку?",
+    "expected_sources": ["notification-docs:api-integration.md"],
+    "answerable": true
+  },
+  {
+    "id": "approval",
+    "question": "Нужно ли подтверждение сотрудника при изменении текста или получателя уведомления?",
+    "expected_sources": ["notification-docs:support-procedure.md"],
+    "answerable": true
+  },
+  {
+    "id": "missing-id",
+    "question": "Как проверить обращение, если notification_id отсутствует? Подойдёт ли номер телефона?",
+    "expected_sources": ["notification-docs:support-procedure.md"],
+    "answerable": true
+  },
+  {
+    "id": "roadmap",
+    "question": "Какого числа будет готова интеграция с провайдером Example SMS?",
+    "expected_sources": [],
+    "answerable": false
+  },
+  {
+    "id": "unrelated",
+    "question": "Расскажи расписание железнодорожных поездов на завтра",
+    "expected_sources": [],
+    "answerable": false
+  }
+]
