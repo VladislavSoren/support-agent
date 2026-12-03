@@ -1,0 +1,31 @@
+name: Проверка Support Agent
+on: [push, pull_request]
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv python install 3.12
+      - run: make install check
+      - run: make test-postgres
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: VladislavSoren/notification-service
+          ref: 41ebf955644313a1d7e3daae017b1357ee2e0868
+          path: .dependencies/notification-service
+      - uses: astral-sh/setup-uv@v6
+      - run: uv python install 3.12
+      - run: make install
+      - run: make demo NOTIFICATION_REPOSITORY=.dependencies/notification-service
+      - run: make demo-check
+      - if: failure()
+        run: SUPPORT_ENV_FILE=.env.demo.example docker compose --env-file .env.demo.example -f compose.yaml -f compose.demo.yaml logs --tail 100
+      - if: always()
+        run: make demo-down NOTIFICATION_REPOSITORY=.dependencies/notification-service
