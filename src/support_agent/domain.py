@@ -1,0 +1,71 @@
+from enum import StrEnum
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class DomainError(Exception):
+    """Предсказуемая ошибка операции, допустимая для клиента."""
+
+
+class NotFound(DomainError):
+    pass
+
+
+class Conflict(DomainError):
+    pass
+
+
+class DependencyUnavailable(DomainError):
+    pass
+
+
+class IndexMismatch(Conflict):
+    pass
+
+
+class CaseStatus(StrEnum):
+    OPEN = "open"
+    NEEDS_INPUT = "needs_input"
+    ANSWERED = "answered"
+    ESCALATED = "escalated"
+
+
+class SourceHit(BaseModel):
+    source_id: str
+    title: str
+    locator: str
+    text: str
+    score: float
+
+
+class Answer(BaseModel):
+    text: str = Field(min_length=1, max_length=10000)
+    source_ids: list[str] = Field(default_factory=list, max_length=10)
+    needs_human: bool = False
+
+
+class CaseInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=3, max_length=4000)
+    notification_id: str | None = Field(default=None, min_length=1, max_length=128)
+    intent: Literal["documentation", "investigation", "general"] = "investigation"
+
+
+class MessageInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=4000)
+    notification_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class DraftInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    phone: str = Field(pattern=r"^\+?[1-9][0-9]{7,14}$")
+    text: str = Field(min_length=1, max_length=2000)
+    strategy: Literal["sms", "push", "push_first"] = "sms"
+
+
+class DecisionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    approved: bool
