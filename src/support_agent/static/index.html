@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Support Agent</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div><span class="eyebrow">РАБОЧЕЕ МЕСТО ПОДДЕРЖКИ</span><h1>Support Agent</h1></div>
+    <div id="profile" class="badge">Подключение</div>
+  </header>
+  <div class="auth">
+    <label for="token">Токен сотрудника</label>
+    <input id="token" type="password" autocomplete="off" placeholder="SUPPORT_API_TOKEN">
+    <button id="connect" type="button">Подключиться</button>
+  </div>
+  <p id="error" role="alert" class="error" hidden></p>
+  <div class="layout">
+    <aside>
+      <h2>Обращения</h2>
+      <button id="refresh" class="secondary" type="button">Обновить список</button>
+      <nav id="history" aria-label="История обращений"></nav>
+    </aside>
+    <main>
+      <section>
+        <h2>Новое обращение</h2>
+        <form id="question-form">
+          <label for="intent">Задача</label>
+          <select id="intent">
+            <option value="investigation">Проверить уведомление</option>
+            <option value="documentation">Помочь с интеграцией</option>
+            <option value="general">Другой вопрос</option>
+          </select>
+          <label for="question">Вопрос клиента</label>
+          <textarea id="question" required minlength="3" maxlength="4000">Клиент не получил SMS. Что произошло и что ему ответить?</textarea>
+          <label for="notification-id">Идентификатор уведомления</label>
+          <input id="notification-id" maxlength="128" placeholder="notification_id из API">
+          <button type="submit">Разобрать обращение</button>
+        </form>
+      </section>
+      <section id="case-panel" hidden>
+        <div class="section-head"><h2>Разбор обращения</h2><span id="case-status" class="badge"></span></div>
+        <p id="case-id" class="muted"></p>
+        <h3>Ответ сотруднику</h3><p id="answer" class="answer"></p>
+        <h3>Данные сервиса уведомлений</h3><pre id="notification"></pre>
+        <h3>Источники</h3><div id="sources"></div>
+        <form id="clarify-form">
+          <label for="clarification">Уточнение или новый идентификатор</label>
+          <input id="clarification" required maxlength="4000">
+          <input id="clarify-notification" placeholder="notification_id, если его не было" maxlength="128">
+          <button type="submit" class="secondary">Продолжить</button>
+        </form>
+        <details><summary>История обработки</summary><pre id="events"></pre></details>
+      </section>
+      <section id="draft-panel" hidden>
+        <h2>Уведомление по обращению</h2>
+        <p class="muted">Подготовьте отдельное сообщение клиенту. Отправка выполняется после проверки и подтверждения</p>
+        <form id="draft-form">
+          <label for="phone">Телефон получателя</label>
+          <input id="phone" required pattern="\+?[1-9][0-9]{7,14}" placeholder="+79991234567">
+          <label for="strategy">Канал</label>
+          <select id="strategy"><option value="sms">SMS</option><option value="push">Push</option><option value="push_first">Push с резервной SMS</option></select>
+          <label for="draft-text">Точный текст сообщения</label>
+          <textarea id="draft-text" required maxlength="2000"></textarea>
+          <button type="submit" class="secondary">Подготовить черновик</button>
+        </form>
+        <div id="draft-preview" hidden>
+          <h3>Проверьте перед отправкой</h3><pre id="draft-data"></pre>
+          <div class="buttons">
+            <button id="approve" type="button">Подтвердить отправку</button>
+            <button id="reject" type="button" class="secondary">Отклонить</button>
+          </div>
+          <p id="draft-result" aria-live="polite"></p>
+        </div>
+      </section>
+    </main>
+  </div>
+  <footer>Ответы проверяет сотрудник · Состояние доставки предоставляется сервисом уведомлений</footer>
+</body>
+</html>
