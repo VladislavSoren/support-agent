@@ -4,10 +4,25 @@ import logging
 from contextlib import asynccontextmanager
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 
 from support_agent.config import Settings
+from support_agent.domain import DomainError
 from support_agent.runtime import Runtime
 from support_agent.tools import NotificationInput, PrepareInput, SearchInput
+
+
+def tool_result(operation):
+    """Не раскрывать параметры запросов и внутренние исключения в MCP-ошибках."""
+    try:
+        return operation()
+    except DomainError as error:
+        raise ToolError(str(error)) from None
+    except ValueError:
+        raise ToolError("Некорректные аргументы инструмента") from None
+    except Exception:
+        logging.getLogger(__name__).warning("mcp_operation_failed")
+        raise ToolError("Операция временно недоступна") from None
 
 
 def create_mcp(settings=None, runtime=None):
@@ -34,14 +49,20 @@ def create_mcp(settings=None, runtime=None):
     @server.tool()
     def search_knowledge(query: str, limit: int = 4) -> list[dict]:
         """Найти фрагменты базы знаний с источниками."""
-        data = SearchInput(query=query, limit=limit)
-        return holder["runtime"].knowledge.search(**data.model_dump())
+        return tool_result(
+            lambda: holder["runtime"].knowledge.search(
+                **SearchInput(query=query, limit=limit).model_dump(),
+            )
+        )
 
     @server.tool()
     def get_notification_status(notification_id: str) -> dict:
         """Получить статус и историю уведомления через HTTP API."""
-        data = NotificationInput(notification_id=notification_id)
-        return holder["runtime"].notifications.get(data.notification_id)
+        return tool_result(
+            lambda: holder["runtime"].notifications.get(
+                NotificationInput(notification_id=notification_id).notification_id,
+            )
+        )
 
     @server.tool()
     def prepare_notification(
@@ -51,8 +72,13 @@ def create_mcp(settings=None, runtime=None):
         strategy: str = "sms",
     ) -> dict:
         """Подготовить черновик. Отправка требует отдельного подтверждения сотрудника."""
-        data = PrepareInput(case_id=case_id, phone=phone, text=text, strategy=strategy)
-        return holder["runtime"].actions.prepare(**data.model_dump())
+        return tool_result(
+            lambda: holder["runtime"].actions.prepare(
+                **PrepareInput(
+                    case_id=case_id, phone=phone, text=text, strategy=strategy
+                ).model_dump(),
+            )
+        )
 
     return server
 

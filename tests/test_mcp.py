@@ -1,7 +1,10 @@
 import json
 import os
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -15,7 +18,39 @@ def result_data(result):
     return json.loads(result.content[0].text)
 
 
-async def test_real_mcp_discovery_search_and_preparation(runtime_factory):
+@pytest.fixture
+def notification_server():
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append((self.path, self.headers.get("Authorization")))
+            body = json.dumps(
+                {
+                    "notification_id": "from-api",
+                    "status": "unknown",
+                    "reason": "sms_network_outcome_unknown",
+                    "updated_at": 1796303482.0,
+                }
+            ).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}", requests
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
+async def test_real_mcp_discovery_search_and_preparation(runtime_factory, notification_server):
     runtime = runtime_factory()
     runtime.knowledge.ingest()
     case = runtime.cases.create(CaseInput(question="Нужна помощь с SMS"))
@@ -30,6 +65,8 @@ async def test_real_mcp_discovery_search_and_preparation(runtime_factory):
         "SUPPORT_EMBEDDINGS_PROVIDER": "demo",
         "SUPPORT_EMBEDDINGS_BASE_URL": "demo://test",
         "SUPPORT_MIN_SIMILARITY": "0.05",
+        "SUPPORT_NOTIFICATION_URL": notification_server[0],
+        "SUPPORT_NOTIFICATION_TOKEN": "mcp-test-token",
     }
     server = StdioServerParameters(
         command=sys.executable,
@@ -48,6 +85,17 @@ async def test_real_mcp_discovery_search_and_preparation(runtime_factory):
             search = await session.call_tool("search_knowledge", {"query": "unknown SMS доставка"})
             assert not search.isError
             assert result_data(search)[0]["source_id"] == "instructions:delivery.md"
+            status = await session.call_tool(
+                "get_notification_status",
+                {
+                    "notification_id": "from-api",
+                },
+            )
+            assert not status.isError
+            assert result_data(status)["status"] == "unknown"
+            assert notification_server[1] == [
+                ("/v1/notifications/from-api", "Bearer mcp-test-token"),
+            ]
             prepared = await session.call_tool(
                 "prepare_notification",
                 {
