@@ -79,7 +79,6 @@ def main():
         second = api.post(path, json={"version": 1, "approved": True})
         second.raise_for_status()
         assert first["result"]["notification_id"] == second.json()["result"]["notification_id"]
-        notification_id = first["result"]["notification_id"]
         deadline = time.monotonic() + 30
         result = {}
         while time.monotonic() < deadline:
