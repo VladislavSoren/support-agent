@@ -12,3 +12,5 @@ reports/
 *.egg-info/
 .coverage
 credentials/
+*.gguf
+*.safetensors

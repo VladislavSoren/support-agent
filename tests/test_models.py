@@ -70,3 +70,56 @@ def test_cloud_key_is_required():
 
     with pytest.raises(ValueError, match="CHAT_API_KEY"):
         build_chat(Settings(_env_file=None, chat_provider="yandex"))
+
+
+def test_yandex_chat_wire_contract_uses_configured_uri():
+    import json
+
+    from langchain_core.messages import HumanMessage
+
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "chat-test",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "gpt://folder/yandexgpt/latest",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "Проверено"},
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            },
+        )
+
+    settings = Settings(
+        _env_file=None,
+        chat_provider="yandex",
+        chat_model="yandexgpt",
+        chat_base_url="http://yandex.test/v1",
+        chat_api_key="test-key",
+        yandex_folder_id="folder",
+    )
+    model = build_chat(settings)
+    client = OpenAI(
+        api_key="test-key",
+        base_url=settings.chat_base_url,
+        default_headers={"OpenAI-Project": "folder"},
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    model.client = client.chat.completions
+    model.root_client = client
+    assert model.invoke([HumanMessage(content="Проверка")]).content == "Проверено"
+    body = json.loads(requests[0].content)
+    assert body["model"] == "gpt://folder/yandexgpt/latest"
+    assert body["max_completion_tokens"] == 1500
+    assert requests[0].url.path == "/v1/chat/completions"
+    assert requests[0].headers["OpenAI-Project"] == "folder"
+    client.close()

@@ -118,6 +118,8 @@ def build_chat(settings: Settings) -> BaseChatModel:
             base_url=settings.chat_base_url,
             client_kwargs={"timeout": settings.model_timeout},
             reasoning=False,
+            format="json",
+            num_ctx=8192,
             num_predict=1200,
         )
     key = settings.chat_api_key.get_secret_value()
