@@ -1,0 +1,59 @@
+name: support-agent
+x-support: &support
+  build: .
+  image: support-agent:local
+  env_file: ${SUPPORT_ENV_FILE:-.env}
+  environment: &support-env
+    SUPPORT_DATABASE_URL: postgresql+psycopg://support:${SUPPORT_POSTGRES_PASSWORD:-local-support-password}@support-db:5432/support
+    SUPPORT_KNOWLEDGE_DIR: /knowledge
+  volumes:
+    - support-data:/app/data
+    - ${KNOWLEDGE_HOST_DIR:-./examples/knowledge}:/knowledge:ro
+    - ./config:/app/config:ro
+
+services:
+  support-db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: support
+      POSTGRES_USER: support
+      POSTGRES_PASSWORD: ${SUPPORT_POSTGRES_PASSWORD:-local-support-password}
+    volumes:
+      - support-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U support -d support"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+  migrate:
+    <<: *support
+    command: ["support-agent", "migrate"]
+    depends_on:
+      support-db:
+        condition: service_healthy
+  app:
+    <<: *support
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${SUPPORT_PORT:-8090}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["local-models"]
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+
+volumes:
+  support-data:
+  support-db-data:
+  ollama-models:

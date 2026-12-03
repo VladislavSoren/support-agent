@@ -1,0 +1,107 @@
+x-dispatcher: &dispatcher
+  build:
+    context: ${NOTIFICATION_REPOSITORY:-../notification-service}/services/dispatcher
+  image: support-demo-dispatcher:local
+  environment:
+    DISPATCHER_DATABASE_URL: postgresql+psycopg://dispatcher:local-dispatcher-password@dispatcher-db:5432/dispatcher
+    DISPATCHER_API_TOKEN: local-demo-dispatcher
+    SMS_PROVIDERS_FILE: /config/providers.json
+    DADATA_TOKEN: ""
+    PUSH_SERVICE_URL: http://push-unconfigured:8000
+  volumes:
+    - ./examples/demo/providers.json:/config/providers.json:ro
+
+services:
+  migrate:
+    environment:
+      SUPPORT_NOTIFICATION_URL: http://dispatcher:8000
+      SUPPORT_NOTIFICATION_TOKEN: local-demo-dispatcher
+  app:
+    environment:
+      SUPPORT_NOTIFICATION_URL: http://dispatcher:8000
+      SUPPORT_NOTIFICATION_TOKEN: local-demo-dispatcher
+      SUPPORT_SOURCES_CONFIG: /app/config/sources.database.yaml
+      SUPPORT_KNOWLEDGE_DATABASE_URL: postgresql+psycopg://knowledge_reader:local-reader-password@knowledge-db:5432/knowledge
+    depends_on:
+      dispatcher:
+        condition: service_healthy
+      ingest:
+        condition: service_completed_successfully
+  ingest:
+    build: .
+    image: support-agent:local
+    env_file: .env.demo.example
+    environment:
+      SUPPORT_DATABASE_URL: postgresql+psycopg://support:${SUPPORT_POSTGRES_PASSWORD:-local-support-password}@support-db:5432/support
+      SUPPORT_KNOWLEDGE_DIR: /knowledge
+      SUPPORT_SOURCES_CONFIG: /app/config/sources.database.yaml
+      SUPPORT_KNOWLEDGE_DATABASE_URL: postgresql+psycopg://knowledge_reader:local-reader-password@knowledge-db:5432/knowledge
+    volumes:
+      - support-data:/app/data
+      - ./examples/knowledge:/knowledge:ro
+      - ./config:/app/config:ro
+    command: ["support-agent", "ingest"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      knowledge-db:
+        condition: service_healthy
+  knowledge-db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: knowledge
+      POSTGRES_USER: knowledge_owner
+      POSTGRES_PASSWORD: local-knowledge-password
+    volumes:
+      - ./examples/demo/knowledge.sql:/docker-entrypoint-initdb.d/knowledge.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U knowledge_owner -d knowledge"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+  dispatcher-db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: dispatcher
+      POSTGRES_USER: dispatcher
+      POSTGRES_PASSWORD: local-dispatcher-password
+    volumes:
+      - dispatcher-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dispatcher -d dispatcher"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+  dispatcher-migrate:
+    <<: *dispatcher
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    depends_on:
+      dispatcher-db:
+        condition: service_healthy
+  dispatcher:
+    <<: *dispatcher
+    ports:
+      - "127.0.0.1:${DEMO_DISPATCHER_PORT:-8091}:8000"
+    depends_on:
+      dispatcher-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  dispatcher-worker:
+    <<: *dispatcher
+    command: ["python", "-m", "dispatcher.worker"]
+    depends_on:
+      dispatcher:
+        condition: service_healthy
+      demo-sms:
+        condition: service_started
+  demo-sms:
+    image: support-agent:local
+    build: .
+    command: ["uvicorn", "support_agent.demo_provider:app", "--host", "0.0.0.0", "--port", "8000"]
+
+volumes:
+  dispatcher-db-data:

@@ -1,0 +1,59 @@
+UV ?= uv
+PYTHON ?= python3
+NOTIFICATION_REPOSITORY ?= ../notification-service
+export NOTIFICATION_REPOSITORY
+COMPOSE = docker compose -f compose.yaml
+DEMO = SUPPORT_ENV_FILE=.env.demo.example docker compose --env-file .env.demo.example -f compose.yaml -f compose.demo.yaml
+.DEFAULT_GOAL := help
+
+.PHONY: help install check test test-postgres migrate ingest run mcp up down logs demo demo-check demo-down models contracts
+help:
+	@echo "install        - установить зафиксированные зависимости"
+	@echo "check          - форматирование, анализ и тесты без внешних API"
+	@echo "test-postgres  - тесты с отдельным PostgreSQL и pgvector"
+	@echo "migrate/ingest - подготовить локальную БД и индекс документов"
+	@echo "run/mcp        - запустить HTTP или MCP stdio"
+	@echo "up/down/logs   - управление Docker Compose"
+	@echo "demo           - локальный стенд с notification-service и имитацией SMS"
+	@echo "demo-check     - сквозная проверка подтверждения и доставки в стенде"
+	@echo "demo-down      - остановить демонстрационный стенд с сохранением данных"
+	@echo "models         - явно проверить настроенные реальные модели"
+
+install:
+	$(UV) sync --frozen
+check:
+	$(UV) run --frozen ruff check .
+	$(UV) run --frozen ruff format --check .
+	$(UV) run --frozen $(PYTHON) scripts/export_contract.py --check
+	$(UV) run --frozen pytest -m "not postgres" -q
+test:
+	$(UV) run --frozen pytest -m "not postgres" -q
+test-postgres:
+	$(UV) run --frozen $(PYTHON) scripts/test_postgres.py
+migrate:
+	$(UV) run --frozen support-agent migrate
+ingest:
+	$(UV) run --frozen support-agent ingest
+run:
+	$(UV) run --frozen uvicorn support_agent.api:app --host 127.0.0.1 --port 8090
+mcp:
+	$(UV) run --frozen support-agent-mcp
+models:
+	$(UV) run --frozen support-agent check-models
+contracts:
+	$(UV) run --frozen $(PYTHON) scripts/export_contract.py
+up:
+	$(COMPOSE) up --build -d --wait
+down:
+	$(COMPOSE) down
+logs:
+	$(COMPOSE) logs --tail 100 app
+demo:
+	@test -f "$(NOTIFICATION_REPOSITORY)/services/dispatcher/pyproject.toml" || (echo "Нужен соседний notification-service или NOTIFICATION_REPOSITORY" && exit 1)
+	$(DEMO) up --build -d --wait
+	$(DEMO) exec -T app support-agent seed-demo
+	@echo "Откройте http://localhost:8090, токен local-demo-operator"
+demo-check:
+	$(UV) run --frozen $(PYTHON) scripts/check_demo.py
+demo-down:
+	$(DEMO) down

@@ -1,0 +1,13 @@
+.git
+.venv
+.env*
+data
+reports
+__pycache__
+.pytest_cache
+.ruff_cache
+tests
+docs
+.dependencies
+*.gguf
+*.safetensors
