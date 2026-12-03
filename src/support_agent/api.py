@@ -36,6 +36,10 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     @asynccontextmanager
     async def lifespan(app):
+        logging.basicConfig(
+            level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s %(message)s"
+        )
+        logging.getLogger("support_agent").setLevel(logging.INFO)
         if runtime is not None:
             app.state.runtime = runtime
             yield
@@ -49,7 +53,10 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     def authorize(credentials: HTTPAuthorizationCredentials | None = Depends(security)):
         expected = settings.api_token.get_secret_value()
-        if not credentials or not secrets.compare_digest(credentials.credentials, expected):
+        if not credentials or not secrets.compare_digest(
+            credentials.credentials.encode("utf-8"),
+            expected.encode("utf-8"),
+        ):
             raise HTTPException(
                 401, "Требуется токен сотрудника", headers={"WWW-Authenticate": "Bearer"}
             )
@@ -60,7 +67,13 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     async def request_context(request: Request, call_next):
         correlation_id = str(uuid.uuid4())
         request.state.correlation_id = correlation_id
-        if int(request.headers.get("content-length", "0")) > 65536:
+        try:
+            content_length = int(request.headers.get("content-length", "0"))
+        except ValueError:
+            return JSONResponse({"detail": "Некорректная длина запроса"}, status_code=400)
+        if content_length < 0:
+            return JSONResponse({"detail": "Некорректная длина запроса"}, status_code=400)
+        if content_length > 65536:
             return JSONResponse({"detail": "Слишком большой запрос"}, status_code=413)
         response = await call_next(request)
         response.headers["X-Request-ID"] = correlation_id
@@ -131,6 +144,10 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     @app.get("/api/drafts/{draft_id}", dependencies=protected)
     def draft(draft_id: str, request: Request):
         return request.app.state.runtime.actions.get(draft_id)
+
+    @app.get("/api/drafts/{draft_id}/delivery", dependencies=protected)
+    def delivery(draft_id: str, request: Request):
+        return request.app.state.runtime.actions.delivery(draft_id)
 
     @app.patch("/api/drafts/{draft_id}", dependencies=protected)
     def edit(draft_id: str, payload: DraftEdit, request: Request):

@@ -48,14 +48,38 @@ class Answer(BaseModel):
 class CaseInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=3, max_length=4000)
-    notification_id: str | None = Field(default=None, min_length=1, max_length=128)
+    notification_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_-]+$",
+    )
     intent: Literal["documentation", "investigation", "general"] = "investigation"
+
+    @field_validator("question")
+    @classmethod
+    def meaningful_question(cls, value):
+        if len(value.strip()) < 3:
+            raise ValueError("Введите вопрос из трёх или более символов")
+        return value.strip()
 
 
 class MessageInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     text: str = Field(min_length=1, max_length=4000)
-    notification_id: str | None = Field(default=None, min_length=1, max_length=128)
+    notification_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_-]+$",
+    )
+
+    @field_validator("text")
+    @classmethod
+    def meaningful_message(cls, value):
+        if not value.strip():
+            raise ValueError("Введите уточнение")
+        return value.strip()
 
 
 class DraftInput(BaseModel):

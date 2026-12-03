@@ -80,6 +80,13 @@ class ActionService:
                 raise NotFound("Черновик не найден")
             return draft_view(row)
 
+    def delivery(self, draft_id: str) -> dict:
+        draft = self.get(draft_id)
+        notification_id = draft["result"].get("notification_id")
+        if draft["status"] != "submitted" or not notification_id:
+            raise Conflict("Уведомление ещё не принято сервисом доставки")
+        return self.notifications.get(notification_id)
+
     def edit(self, draft_id: str, expected_version: int, payload: DraftInput) -> dict:
         with self.locks.acquire("draft:" + draft_id):
             with self.sessions.begin() as db:

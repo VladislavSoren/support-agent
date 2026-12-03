@@ -48,7 +48,8 @@ async function showCase(row) {
   $("draft-panel").hidden = false;
   $("draft-preview").hidden = true;
   $("case-id").textContent = row.id;
-  $("case-status").textContent = row.status;
+  $("case-status").textContent = ({open: "В работе", needs_input: "Нужно уточнение",
+    answered: "Ответ подготовлен", escalated: "Нужен специалист"})[row.status] || row.status;
   $("answer").textContent = row.answer.text || "";
   $("notification").textContent = JSON.stringify(row.notification, null, 2);
   $("events").textContent = JSON.stringify(row.events, null, 2);
@@ -56,7 +57,8 @@ async function showCase(row) {
   row.sources.forEach((source) => {
     const block = document.createElement("details");
     const title = document.createElement("summary");
-    title.textContent = source.title + " · " + source.locator;
+    const used = row.answer.source_ids.includes(source.source_id);
+    title.textContent = (used ? "Источник ответа: " : "Найдено поиском: ") + source.title + " · " + source.locator;
     const text = document.createElement("p");
     text.textContent = source.text;
     block.append(title, text);
@@ -71,13 +73,22 @@ async function showCase(row) {
 function showDraft(draft) {
   activeDraft = draft;
   $("draft-preview").hidden = false;
-  $("draft-data").textContent = JSON.stringify({
-    version: draft.version, ...draft.payload, status: draft.status,
-  }, null, 2);
+  $("draft-data").textContent = [
+    "Получатель: " + draft.payload.phone,
+    "Канал: " + ({sms: "SMS", push: "Push", push_first: "Push с резервной SMS"})[draft.payload.strategy],
+    "Текст: " + draft.payload.text,
+    "Версия: " + draft.version,
+    "Состояние: " + ({pending: "Ожидает решения", approved: "Подтверждено", submitted: "Принято сервисом",
+      unknown: "Результат запроса неизвестен", rejected: "Отклонено", superseded: "Заменено новым черновиком"})[draft.status],
+  ].join("\n");
   $("draft-result").textContent = draft.result && Object.keys(draft.result).length
     ? JSON.stringify(draft.result, null, 2) : "";
   $("approve").disabled = !["pending", "unknown", "approved"].includes(draft.status);
   $("reject").disabled = draft.status !== "pending";
+  $("delivery").disabled = draft.status !== "submitted";
+  $("phone").value = draft.payload.phone;
+  $("strategy").value = draft.payload.strategy;
+  $("draft-text").value = draft.payload.text;
 }
 
 $("connect").onclick = () => guarded(async () => {
@@ -115,14 +126,24 @@ $("clarify-form").onsubmit = (event) => {
 };
 $("draft-form").onsubmit = (event) => {
   event.preventDefault();
-  guarded(async () => showDraft(await api("/api/cases/" + activeCase.id + "/drafts", {
-    method: "POST", body: JSON.stringify({
+  guarded(async () => {
+    const editing = activeDraft && activeDraft.status === "pending";
+    const path = editing ? "/api/drafts/" + activeDraft.id : "/api/cases/" + activeCase.id + "/drafts";
+    showDraft(await api(path, {
+    method: editing ? "PATCH" : "POST", body: JSON.stringify({
       phone: $("phone").value, text: $("draft-text").value, strategy: $("strategy").value,
+      ...(editing ? {version: activeDraft.version} : {}),
     }),
-  })));
+    }));
+  });
 };
 for (const [id, approved] of [["approve", true], ["reject", false]]) {
   $(id).onclick = () => guarded(async () => {
+    if (approved && (
+      $("phone").value !== activeDraft.payload.phone ||
+      $("strategy").value !== activeDraft.payload.strategy ||
+      $("draft-text").value !== activeDraft.payload.text
+    )) throw new Error("Сохраните изменённый черновик перед подтверждением");
     $(id).disabled = true;
     try {
       showDraft(await api("/api/drafts/" + activeDraft.id + "/decision", {
@@ -133,3 +154,7 @@ for (const [id, approved] of [["approve", true], ["reject", false]]) {
     }
   });
 }
+$("delivery").onclick = () => guarded(async () => {
+  const state = await api("/api/drafts/" + activeDraft.id + "/delivery");
+  $("draft-result").textContent = JSON.stringify(state, null, 2);
+});
