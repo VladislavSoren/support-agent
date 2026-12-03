@@ -1,7 +1,7 @@
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class DomainError(Exception):
@@ -63,6 +63,18 @@ class DraftInput(BaseModel):
     phone: str = Field(pattern=r"^\+?[1-9][0-9]{7,14}$")
     text: str = Field(min_length=1, max_length=2000)
     strategy: Literal["sms", "push", "push_first"] = "sms"
+
+    @field_validator("text")
+    @classmethod
+    def validate_notification_text(cls, value):
+        if not value.strip() or len(value.encode("utf-8")) > 3000:
+            raise ValueError("Текст должен содержать от 1 до 3000 байт UTF-8")
+        return value
+
+    @field_validator("phone")
+    @classmethod
+    def canonical_phone(cls, value):
+        return "+" + value.lstrip("+")
 
 
 class DecisionInput(BaseModel):
