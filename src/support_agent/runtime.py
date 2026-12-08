@@ -77,7 +77,7 @@ class Runtime:
         with self.engine.connect() as db:
             db.execute(text("SELECT 1 FROM support_cases LIMIT 1"))
             revision = db.execute(text("SELECT version_num FROM alembic_version")).scalar()
-            if revision != "0001":
+            if revision != "0002":
                 raise RuntimeError("Схема приложения требует миграции")
         return {
             "status": "ready",

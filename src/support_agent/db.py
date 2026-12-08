@@ -22,6 +22,8 @@ class Base(DeclarativeBase):
 class Case(Base):
     __tablename__ = "support_cases"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=identifier)
+    owner_id: Mapped[str] = mapped_column(String(64), index=True, server_default="local-operator")
+    access_role: Mapped[str] = mapped_column(String(16), server_default="support")
     question: Mapped[str] = mapped_column(Text)
     intent: Mapped[str] = mapped_column(String(32))
     notification_id: Mapped[str | None] = mapped_column(String(128))
@@ -64,6 +66,8 @@ class KnowledgeChunk(Base):
     embedding: Mapped[list] = mapped_column(Vector().with_variant(JSON, "sqlite"))
     signature: Mapped[str] = mapped_column(String(2048), index=True)
     checksum: Mapped[str] = mapped_column(String(64))
+    access_role: Mapped[str] = mapped_column(String(16), server_default="support")
+    document_hash: Mapped[str | None] = mapped_column(String(64))
 
 
 class IndexState(Base):
