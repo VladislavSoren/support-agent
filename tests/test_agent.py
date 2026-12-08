@@ -64,11 +64,11 @@ def test_agent_uses_native_tool_calls_and_structured_answer(runtime_factory):
     ]
     assert case["notification"]["status"] == "unknown"
     assert details["index_generation"] == case["sources"][0]["index_generation"]
-    for _, tools, _ in model.requests[:2]:
-        assert {item["function"]["name"] for item in tools} == {
-            "get_notification_status",
-            "search_knowledge",
-        }
+    assert {item["function"]["name"] for item in model.requests[0][1]} == {
+        "get_notification_status",
+        "search_knowledge",
+    }
+    assert [item["function"]["name"] for item in model.requests[1][1]] == ["search_knowledge"]
     observations = [m for m in model.requests[1][0] if isinstance(m, ToolMessage)]
     assert [m.tool_call_id for m in observations] == ["status", "search"]
     assert model.requests[-1][2]["additionalProperties"] is False
@@ -238,3 +238,32 @@ def test_simple_question_in_plan_profile_uses_tools_without_planning(runtime_fac
     assert model.requests[0][1]
     assert model.requests[0][2] is None
     assert "plan" not in case["events"][-1]["details"]
+
+
+def test_agent_needs_document_evidence_even_when_status_is_known(runtime_factory):
+    model = Model(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    tool(
+                        "get_notification_status", {"notification_id": "notification-1"}, "status"
+                    ),
+                ],
+            ),
+            AIMessage(content="Дальнейший поиск не нужен"),
+        ]
+    )
+    runtime = configure(runtime_factory(), model)
+    case = runtime.cases.create(
+        CaseInput(
+            question="Что означает unknown и можно ли отправить повторно?",
+            notification_id="notification-1",
+        )
+    )
+    assert case["notification"]["status"] == "unknown"
+    assert case["status"] == "escalated"
+    assert case["answer"]["source_ids"] == []
+    assert case["events"][-1]["details"]["error_code"] == "insufficient_evidence"
+    assert len(model.requests) == 2
+    assert [item["function"]["name"] for item in model.requests[1][1]] == ["search_knowledge"]
