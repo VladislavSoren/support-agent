@@ -46,7 +46,7 @@ def percentile(samples, fraction):
 
 def corpus_signature():
     digest = hashlib.sha256()
-    for path in sorted(CORPUS.rglob("*")):
+    for path in [CORPUS / "cases.json", *sorted((CORPUS / "knowledge").rglob("*"))]:
         if path.is_file():
             digest.update(str(path.relative_to(CORPUS)).encode())
             digest.update(b"\0")
@@ -95,11 +95,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    cases = [
-        case
-        for case in json.loads((CORPUS / "cases.json").read_text())["cases"]
-        if case["split"] == args.split
-    ]
+    dataset = json.loads((CORPUS / "cases.json").read_text())
+    cases = [case for case in dataset["cases"] if case["split"] == args.split]
     with TemporaryDirectory(prefix="support-benchmark-") as temporary:
         db_url = "sqlite:///" + temporary + "/app.db"
         settings = Settings(
@@ -146,6 +143,7 @@ def main():
     report = {
         "head": head,
         "corpus_sha256": corpus_signature(),
+        "corpus_version": dataset["version"],
         "split": args.split,
         "embedding_signature": (
             "demo for ingest; retrieval uses BM25 only"
