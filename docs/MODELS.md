@@ -38,6 +38,26 @@ docker compose exec ollama ollama pull embeddinggemma
 При обращении из контейнера к Ollama на хосте Linux используется http://host.docker.internal:11434.
 Эти адреса отдельно задаются в SUPPORT_CHAT_BASE_URL и SUPPORT_EMBEDDINGS_BASE_URL.
 
+## Локальные режимы разбора
+
+`SUPPORT_INVESTIGATION_MODE=workflow` использует фиксированный сценарий. Для `agent` требуется возможность `tools` в ответе Ollama `/api/show`. Модель выбирает инструменты чтения, получает их результаты и отдельным вызовом возвращает ответ по JSON Schema. Профиль `plan` для разбора уведомления сначала получает фактический статус, затем запрашивает два коротких поисковых запроса по JSON Schema. Ответ проверяется по покрытию подзадач, источникам и наличию фактического статуса. При недостатке данных запрос передаётся специалисту.
+
+`SUPPORT_MAX_MODEL_CALLS`, `SUPPORT_MAX_TOOL_CALLS` и `SUPPORT_AGENT_TIMEOUT` ограничивают цикл. Для оценки входного контекста используется консервативное приближение по байтам UTF-8 без точного учёта шаблона провайдера. Часть контекста резервируется под ответ через `SUPPORT_RESPONSE_TOKENS`. При переполнении агент убирает старые пары вызовов и наблюдений, а последние уточнения и актуальные результаты имеют приоритет. Показатели токенов из Ollama хранятся отдельно от оценки.
+
+## Реранкер на CPU
+
+Профиль для ONNX Runtime ожидает локальные `model.onnx` и `tokenizer.json` модели BGE с выходом `logits` по одной оценке на пару. Для модели с внешними тензорами рядом требуются её дополнительные файлы. Загрузите совместимый ONNX-экспорт и токенизатор одного выпуска. Исходные веса и лицензия опубликованы в карточке модели. [BAAI/bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3)
+
+```bash
+make install
+uv pip install --python .venv/bin/python -r requirements-reranker.txt
+export SUPPORT_SEARCH_MODE=hybrid
+export SUPPORT_RERANKER_DIR=/absolute/path/to/bge-onnx
+make run
+```
+
+Индексация использует прежний профиль эмбеддингов. `SUPPORT_SEARCH_CANDIDATES` задаёт верхнюю границу кандидатов, `SUPPORT_RERANKER_BATCH`, `SUPPORT_RERANKER_MAX_TOKENS` и `SUPPORT_RERANKER_THREADS` задают размер пакета, обрезку пары и число потоков CPU. Контейнерный вариант запускается командой `SUPPORT_RERANKER_HOST_DIR=/absolute/path/to/bge-onnx make up-reranker`. Модель доступна контейнеру только для чтения.
+
 ## Другие API
 
 Профиль openai_compatible подключает базовый Chat Completions и embeddings-контракт.

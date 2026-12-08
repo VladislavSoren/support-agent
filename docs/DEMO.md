@@ -43,8 +43,28 @@ make install
 make demo-check
 ```
 
-Проверяется, что повтор подтверждения возвращает тот же notification_id.
+Проверка отклоняет подтверждение старой версии черновика и сверяет notification_id при повторе решения.
 Черновик в сквозной проверке создаётся через MCP, затем подтверждается через HTTP API сотрудника.
 Все номера и документы демонстрационные. Внешние SMS, Firebase и облачные модели в этом профиле не вызываются.
 
 Для демонстрации настоящей генерации выбирается профиль модели и выполняется переиндексация в соответствующем окружении. Сценарный профиль и результаты настоящей модели рассматриваются отдельно.
+
+
+## Составное обращение с локальной моделью
+
+1. Запустите локальный Ollama и загрузите chat-модель с поддержкой tools и EmbeddingGemma.
+2. Скопируйте `.env.demo.example` в `.env.demo.local`. Задайте `SUPPORT_CHAT_PROVIDER=ollama`, `SUPPORT_CHAT_MODEL=qwen3:8b`, `SUPPORT_EMBEDDINGS_PROVIDER=ollama`, `SUPPORT_EMBEDDINGS_MODEL=embeddinggemma` и `SUPPORT_INVESTIGATION_MODE=plan`. Укажите адрес Ollama, доступный из контейнера, в `SUPPORT_CHAT_BASE_URL` и `SUPPORT_EMBEDDINGS_BASE_URL`.
+3. Используйте отдельный проект и порты. Переменные сохраняются для команд проверки и остановки.
+
+```bash
+export COMPOSE_PROJECT_NAME=support-agent-local-check
+export SUPPORT_PORT=18090 DEMO_DISPATCHER_PORT=18091
+export SUPPORT_IMAGE=support-agent:local-check
+export SUPPORT_DISPATCHER_IMAGE=support-demo-dispatcher:local-check
+export DEMO_ENV_FILE=.env.demo.local
+export DEMO_SUPPORT_URL=http://127.0.0.1:18090
+make demo
+make demo-check
+```
+
+Откройте панель на порту 18090. Возьмите ID обращения с неизвестным результатом доставки и проверьте фактический статус уведомления, последовательность действий, источники и формулировку ответа. Для проверки доставки используйте имитатор из этого Compose-профиля. После демонстрации выполните `make demo-down` с тем же именем проекта.
