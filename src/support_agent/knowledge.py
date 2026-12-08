@@ -2,12 +2,16 @@ import hashlib
 import math
 import re
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 
+import httpx
 import yaml
 from langchain_core.document_loaders import BaseLoader
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from ollama import ResponseError
 from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 from sqlalchemy import MetaData, Table, delete, select
@@ -16,6 +20,7 @@ from support_agent.config import Settings
 from support_agent.db import IndexState, KnowledgeChunk, identifier, make_database
 from support_agent.domain import DependencyUnavailable, IndexMismatch, SourceHit
 from support_agent.locks import OperationLocks
+from support_agent.ranking import BM25, reciprocal_rank_fusion
 
 
 class SourceConfig(BaseModel):
@@ -123,12 +128,22 @@ def cosine(left, right) -> float:
     return numerator / math.sqrt(sum(a * a for a in left) * sum(b * b for b in right))
 
 
+@dataclass(frozen=True)
+class SearchResult:
+    hits: list[dict]
+    mode: str
+    generation: str | None
+    degradation: str | None = None
+
+
 class KnowledgeService:
     def __init__(self, settings: Settings, sessions, embeddings):
         self.settings = settings
         self.sessions = sessions
         self.embeddings = embeddings
         self.locks = OperationLocks(sessions.kw["bind"])
+        self.lexical_lock = Lock()
+        self.lexical_snapshot = None
 
     def documents(self) -> list[Document]:
         config = SourceList.model_validate(
@@ -190,71 +205,136 @@ class KnowledgeService:
                             signature=self.settings.embedding_signature,
                         )
                     )
+                generation = identifier()
                 db.add(
                     IndexState(
                         id=1,
                         signature=self.settings.embedding_signature,
                         dimension=dimension,
-                        generation=identifier(),
+                        generation=generation,
                     )
                 )
-            return {"documents": len(docs), "chunks": len(chunks), "dimension": dimension}
+            return {
+                "documents": len(docs),
+                "chunks": len(chunks),
+                "dimension": dimension,
+                "generation": generation,
+            }
 
     def search(self, query: str, limit: int = 4) -> list[dict]:
+        return self.retrieve(query, limit).hits
+
+    def retrieve(self, query: str, limit: int = 4) -> SearchResult:
         if not query.strip() or len(query) > 4000 or not 1 <= limit <= 10:
             raise ValueError("Некорректный запрос поиска или лимит")
+        mode = self.settings.search_mode
+        depth = self.settings.search_candidates if mode == "hybrid" else limit
         with self.sessions() as db:
             if db.bind.dialect.name == "postgresql":
                 db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            elif db.bind.dialect.name == "sqlite":
+                db.connection().exec_driver_sql("BEGIN")
             state = db.get(IndexState, 1)
             if state is None or state.dimension == 0:
-                return []
-            if state.signature != self.settings.embedding_signature:
-                raise IndexMismatch("Модель эмбеддингов изменена, выполните переиндексацию")
-            try:
-                vector = valid_vector(self.embeddings.embed_query(query))
-            except (OSError, RuntimeError) as error:
-                raise DependencyUnavailable("Сервис эмбеддингов недоступен") from error
-            if len(vector) != state.dimension:
-                raise IndexMismatch("Размерность эмбеддингов изменилась, нужна переиндексация")
-            if db.bind.dialect.name == "postgresql":
-                distance = KnowledgeChunk.embedding.cosine_distance(vector)
-                rows = [
-                    (row, 1.0 - float(dist))
-                    for row, dist in db.execute(
-                        select(KnowledgeChunk, distance).order_by(distance).limit(limit * 3)
-                    )
-                ]
+                return SearchResult([], mode, state.generation if state else None)
+            generation = state.generation
+            degradation = None
+            semantic = {}
+            if mode != "bm25":
+                try:
+                    semantic = dict(list(self._semantic(db, state, query, depth).items())[:depth])
+                except DependencyUnavailable:
+                    if mode != "hybrid" or not self.settings.lexical_fallback:
+                        raise
+                    mode, degradation = "bm25", "embeddings_unavailable"
+            lexical = (
+                self._lexical(db, generation, query, depth) if mode in {"bm25", "hybrid"} else {}
+            )
+            if mode == "hybrid":
+                scores = reciprocal_rank_fusion(semantic, lexical, k=self.settings.rrf_k)
             else:
-                rows = [
+                scores = {
+                    source: fragments[0][1]
+                    for source, fragments in (lexical if mode == "bm25" else semantic).items()
+                }
+            hits = []
+            for source in list(scores)[:limit]:
+                fragments = {
+                    row.id: row for row, _ in lexical.get(source, []) + semantic.get(source, [])
+                }
+                row = next(iter(fragments.values()))
+                hit = SourceHit(
+                    source_id=source,
+                    title=row.title,
+                    locator=row.locator,
+                    text="\n\n".join(chunk.content for chunk in list(fragments.values())[:3]),
+                    score=round(scores[source], 5),
+                ).model_dump()
+                if mode != "vector":
+                    hit["search_mode"] = mode
+                if degradation:
+                    hit["search_degradation"] = degradation
+                hits.append(hit)
+            return SearchResult(hits, mode, generation, degradation)
+
+    def _semantic(self, db, state, query, depth):
+        if state.signature != self.settings.embedding_signature:
+            raise IndexMismatch("Модель эмбеддингов изменена, выполните переиндексацию")
+        try:
+            vector = valid_vector(self.embeddings.embed_query(query))
+        except (OSError, RuntimeError, httpx.HTTPError, ResponseError) as error:
+            raise DependencyUnavailable("Сервис эмбеддингов недоступен") from error
+        if len(vector) != state.dimension:
+            raise IndexMismatch("Размерность эмбеддингов изменилась, нужна переиндексация")
+        if db.bind.dialect.name == "postgresql":
+            distance = KnowledgeChunk.embedding.cosine_distance(vector)
+            rows = [
+                (row, 1.0 - float(dist))
+                for row, dist in db.execute(
+                    select(KnowledgeChunk, distance)
+                    .order_by(distance, KnowledgeChunk.id)
+                    .limit(depth * 3)
+                )
+            ]
+        else:
+            rows = sorted(
+                (
                     (row, cosine(row.embedding, vector))
                     for row in db.scalars(select(KnowledgeChunk))
-                ]
-            grouped = {}
-            for row, score in sorted(rows, key=lambda pair: pair[1], reverse=True):
-                if score < self.settings.min_similarity:
-                    continue
-                grouped.setdefault(row.source_id, []).append((row, score))
-            if not grouped:
-                return []
-            best_score = next(iter(grouped.values()))[0][1]
-            cutoff = max(
-                self.settings.min_similarity, best_score * self.settings.relative_similarity
+                ),
+                key=lambda pair: (-pair[1], pair[0].id),
             )
-            hits = []
-            for fragments in grouped.values():
-                row, score = fragments[0]
-                if score < cutoff:
-                    continue
-                hits.append(
-                    SourceHit(
-                        source_id=row.source_id,
-                        title=row.title,
-                        locator=row.locator,
-                        text="\n\n".join(chunk.content for chunk, _ in fragments[:3]),
-                        score=round(score, 5),
-                    ).model_dump()
-                )
-                if len(hits) == limit:
-                    break
-            return hits
+        if not rows:
+            return {}
+        cutoff = max(self.settings.min_similarity, rows[0][1] * self.settings.relative_similarity)
+        grouped = self._group(row for row in rows if row[1] >= self.settings.min_similarity)
+        return dict(
+            (source, fragments)
+            for source, fragments in grouped.items()
+            if fragments[0][1] >= cutoff
+        )
+
+    def _lexical(self, db, generation, query, depth):
+        with self.lexical_lock:
+            if self.lexical_snapshot is None or self.lexical_snapshot[0] != generation:
+                documents = db.execute(select(KnowledgeChunk.id, KnowledgeChunk.content)).all()
+                self.lexical_snapshot = (generation, BM25(documents))
+            index = self.lexical_snapshot[1]
+        scores = dict(index.rank(query))
+        references = list(scores)[: depth * 3]
+        if not references:
+            return {}
+        rows = {
+            row.id: row
+            for row in db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.id.in_(references)))
+        }
+        return dict(
+            list(self._group((rows[key], scores[key]) for key in references).items())[:depth]
+        )
+
+    @staticmethod
+    def _group(rows):
+        grouped = {}
+        for row, score in rows:
+            grouped.setdefault(row.source_id, []).append((row, score))
+        return grouped

@@ -186,3 +186,60 @@ def test_related_fragments_of_one_source_are_kept(runtime_factory):
     assert len(result) == 1
     assert "неопределённость" in result[0]["text"]
     assert "sms_network_outcome_unknown" in result[0]["text"]
+
+
+def test_hybrid_combines_candidates_and_replaces_lexical_generation(runtime_factory):
+    runtime = runtime_factory()
+    runtime.settings.search_mode = "hybrid"
+    source = runtime.settings.knowledge_dir / "integration.md"
+    source.write_text("Ошибка PROVIDER_TIMEOUT означает истечение времени ожидания.")
+    first = runtime.knowledge.ingest()
+    result = runtime.knowledge.retrieve("PROVIDER_TIMEOUT", 5)
+    assert result.mode == "hybrid"
+    assert result.generation == first["generation"]
+    assert result.hits[0]["source_id"] == "instructions:integration.md"
+    source.unlink()
+    second = runtime.knowledge.ingest()
+    runtime.settings.search_mode = "bm25"
+    result = runtime.knowledge.retrieve("PROVIDER_TIMEOUT", 5)
+    assert second["generation"] != first["generation"]
+    assert result.generation == second["generation"]
+    assert result.hits == []
+
+
+def test_hybrid_decides_explicit_lexical_fallback(runtime_factory, monkeypatch):
+    import httpx
+
+    runtime = runtime_factory()
+    runtime.knowledge.ingest()
+    runtime.settings.search_mode = "hybrid"
+
+    def unavailable(query):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(runtime.knowledge.embeddings, "embed_query", unavailable)
+    from support_agent.domain import DependencyUnavailable
+
+    with pytest.raises(DependencyUnavailable):
+        runtime.knowledge.retrieve("unknown")
+    runtime.settings.lexical_fallback = True
+    result = runtime.knowledge.retrieve("unknown")
+    assert result.mode == "bm25"
+    assert result.degradation == "embeddings_unavailable"
+    assert result.hits[0]["search_degradation"] == result.degradation
+
+
+def test_rankers_keep_technical_tokens_and_count_unique_ranks():
+    from support_agent.ranking import BM25, reciprocal_rank_fusion
+
+    index = BM25(
+        [
+            ("identifier", "Код IDEMPOTENCY_CONFLICT. HTTP 409."),
+            ("prose", "Уведомления получены. Обращение по доставке."),
+        ]
+    )
+    assert index.rank("idempotency_conflict")[0][0] == "identifier"
+    assert index.rank("УВЕДОМЛЕНИЯ")[0][0] == "prose"
+    scores = reciprocal_rank_fusion(["a", "b", "b"], ["b", "c"], k=10)
+    assert list(scores) == ["b", "a", "c"]
+    assert scores["b"] == pytest.approx(1 / 11 + 1 / 12)

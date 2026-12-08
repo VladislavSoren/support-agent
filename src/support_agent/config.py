@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     max_model_calls: int = Field(default=3, ge=1, le=10)
     max_graph_steps: int = Field(default=16, ge=6, le=64)
     max_tool_calls: int = Field(default=4, ge=2, le=10)
+    search_mode: Literal["vector", "bm25", "hybrid"] = "vector"
+    search_candidates: int = Field(default=16, ge=10, le=50)
+    rrf_k: int = Field(default=60, ge=1, le=100)
+    lexical_fallback: bool = False
     search_limit: int = Field(default=4, ge=1, le=10)
     min_similarity: float = Field(default=0.25, ge=0, le=1)
     relative_similarity: float = Field(default=0.8, ge=0, le=1)
