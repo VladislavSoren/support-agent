@@ -41,6 +41,42 @@ async function refresh() {
   });
 }
 
+const modes = {
+  workflow: "Сценарий", agent: "Выбор инструментов", plan: "Короткий план",
+  vector: "Векторный поиск", bm25: "BM25", hybrid: "Гибридный поиск",
+  "hybrid+reranker": "Гибридный поиск с реранкером",
+};
+const actionNames = {
+  get_notification_status: "Получение статуса", search_knowledge: "Поиск инструкций",
+  unknown_tool: "Неизвестный инструмент", invalid_tool_call: "Некорректный вызов",
+  answer: "Подготовка ответа",
+};
+
+function showRun(events) {
+  const run = events.findLast((event) => event.kind === "investigation_completed")?.details;
+  $("run-diagnostics").hidden = !run;
+  if (!run) return;
+  const parts = [modes[run.mode], modes[run.search_mode]];
+  const degradations = {
+    embeddings_unavailable: "Эмбеддинги временно недоступны",
+    reranker_unavailable: "Реранкер временно недоступен",
+  };
+  parts.push(degradations[run.search_degradation]);
+  if (run.plan?.length) {
+    parts.push("План " + run.plan.map((action) => actionNames[action]).join(" → "));
+    parts.push("Подзадач с источниками: " + run.covered_topics);
+  }
+  if (typeof run.total_ms === "number") parts.push(Math.round(run.total_ms) + " мс");
+  $("run-profile").textContent = parts.filter(Boolean).join(" · ");
+  $("run-actions").replaceChildren();
+  for (const action of run.actions || []) {
+    const item = document.createElement("li");
+    const status = {ok: "выполнено", rejected: "отклонено", unavailable: "недоступно"};
+    item.textContent = actionNames[action.tool] + " · " + status[action.status];
+    $("run-actions").append(item);
+  }
+}
+
 async function showCase(row) {
   activeCase = row;
   activeDraft = null;
@@ -53,6 +89,7 @@ async function showCase(row) {
   $("answer").textContent = row.answer.text || "";
   $("notification").textContent = JSON.stringify(row.notification, null, 2);
   $("events").textContent = JSON.stringify(row.events, null, 2);
+  showRun(row.events);
   $("sources").replaceChildren();
   row.sources.forEach((source) => {
     const block = document.createElement("details");
@@ -62,6 +99,15 @@ async function showCase(row) {
     const text = document.createElement("p");
     text.textContent = source.text;
     block.append(title, text);
+    const provenance = [];
+    if (source.document_sha256) provenance.push("Версия " + source.document_sha256);
+    if (source.index_generation) provenance.push("Индекс " + source.index_generation);
+    if (provenance.length) {
+      const version = document.createElement("small");
+      version.className = "muted";
+      version.textContent = provenance.join(" · ");
+      block.append(version);
+    }
     $("sources").append(block);
   });
   $("draft-text").value = "По обращению " + row.id.slice(0, 8) + " подготовлен ответ";
@@ -92,11 +138,16 @@ function showDraft(draft) {
 }
 
 $("connect").onclick = () => guarded(async () => {
+  activeCase = null;
+  activeDraft = null;
+  $("case-panel").hidden = true;
+  $("draft-panel").hidden = true;
+  $("history").replaceChildren();
   const profile = await api("/api/profile");
   sessionStorage.setItem("support-token", $("token").value);
   $("profile").textContent = profile.demo_mode
     ? "Демонстрационный режим: сценарные ответы, имитация доставки"
-    : profile.chat_provider + " · " + profile.chat_model;
+    : [profile.chat_model, modes[profile.investigation_mode], modes[profile.search_mode]].filter(Boolean).join(" · ");
   await refresh();
 });
 $("refresh").onclick = () => guarded(refresh);

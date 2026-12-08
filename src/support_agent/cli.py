@@ -88,7 +88,10 @@ def run():
             from langchain_core.messages import HumanMessage
 
             response = runtime.chat.invoke([HumanMessage(content="Ответь одним словом: готово")])
+            if runtime.settings.investigation_mode != "workflow":
+                runtime.agent_model.check_tools(runtime.settings.model_timeout)
             result = {
+                "investigation_mode": runtime.settings.investigation_mode,
                 "chat_provider": runtime.settings.chat_provider,
                 "embeddings_provider": runtime.settings.embeddings_provider,
                 "embedding_dimension": len(vector),

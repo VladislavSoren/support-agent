@@ -124,6 +124,9 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             "chat_model": settings.chat_model,
             "embeddings_provider": settings.embeddings_provider,
             "embeddings_model": settings.embeddings_model,
+            "search_mode": settings.search_mode,
+            "investigation_mode": settings.investigation_mode,
+            "reranker_enabled": settings.reranker_dir is not None,
         }
 
     @app.get("/api/cases")

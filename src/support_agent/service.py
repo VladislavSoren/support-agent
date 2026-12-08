@@ -1,3 +1,5 @@
+from time import perf_counter
+
 from sqlalchemy import select
 
 from support_agent.access import LOCAL_ACTOR, Actor, require_case
@@ -57,6 +59,7 @@ class CaseService:
                     "tool_calls": 0,
                     "model_calls": 0,
                 }
+            started = perf_counter()
             result = self.workflow.graph.invoke(
                 state,
                 {
@@ -75,6 +78,8 @@ class CaseService:
                         case_id=case_id,
                         kind="investigation_completed",
                         details={
+                            "mode": self.workflow.settings.investigation_mode,
+                            "total_ms": round((perf_counter() - started) * 1000, 1),
                             **result.get("diagnostics", {}),
                             "actions": result.get("actions", []),
                             "status": row.status,
