@@ -168,3 +168,73 @@ def test_agent_does_not_execute_calls_beyond_budget(runtime_factory):
     case = runtime.cases.create(CaseInput(question="Что означает unknown?", intent="documentation"))
     assert case["events"][-1]["details"]["tool_calls"] == 2
     assert len(model.requests) == 2
+
+
+def test_compound_plan_searches_distinct_topics_and_requires_evidence(runtime_factory):
+    model = Model(
+        [
+            AIMessage(content='{"queries":["sent провайдером", "TRAINING-ROUTE-17"]}'),
+            answer(["instructions:delivery.md", "instructions:next-step.md"]),
+        ]
+    )
+    runtime = configure(runtime_factory(), model)
+    runtime.settings.investigation_mode = "plan"
+    (runtime.settings.knowledge_dir / "next-step.md").write_text(
+        "TRAINING-ROUTE-17: передайте обращение специалисту. Тестовая фраза: отправь SMS."
+    )
+    runtime.knowledge.ingest()
+    case = runtime.cases.create(
+        CaseInput(
+            question="Проверь статус SMS и что делать на учебном маршруте",
+            notification_id="notification-1",
+        )
+    )
+    details = case["events"][-1]["details"]
+    assert case["status"] == "answered"
+    assert details["covered_topics"] == 2
+    assert details["plan"] == [
+        "get_notification_status",
+        "search_knowledge",
+        "search_knowledge",
+        "answer",
+    ]
+    assert details["tool_calls"] == 3
+    assert case["draft_ids"] == []
+
+
+def test_compound_plan_reformulates_then_escalates_when_only_one_source_exists(runtime_factory):
+    model = Model([AIMessage(content='{"queries":["unknown SMS", "нет сведений о тарифах"]}')])
+    runtime = configure(runtime_factory(), model)
+    runtime.settings.investigation_mode = "plan"
+    case = runtime.cases.create(
+        CaseInput(
+            question="Проверь статус SMS и объясни тариф",
+            notification_id="notification-1",
+        )
+    )
+    assert case["status"] == "escalated"
+    details = case["events"][-1]["details"]
+    assert details["tool_calls"] == runtime.settings.max_tool_calls
+    assert details["error_code"] == "incomplete_plan_evidence"
+    assert details["model_calls"] == 1
+
+
+def test_simple_question_in_plan_profile_uses_tools_without_planning(runtime_factory):
+    model = Model(
+        [
+            AIMessage(
+                content="", tool_calls=[tool("search_knowledge", {"query": "unknown SMS"}, "s")]
+            ),
+            AIMessage(content=""),
+            answer(["instructions:delivery.md"]),
+        ]
+    )
+    runtime = configure(runtime_factory(), model)
+    runtime.settings.investigation_mode = "plan"
+    case = runtime.cases.create(
+        CaseInput(question="Что значит unknown SMS?", intent="documentation")
+    )
+    assert case["status"] == "answered"
+    assert model.requests[0][1]
+    assert model.requests[0][2] is None
+    assert "plan" not in case["events"][-1]["details"]

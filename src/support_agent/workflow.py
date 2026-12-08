@@ -10,6 +10,7 @@ from support_agent.access import LOCAL_ACTOR, Actor, Role
 from support_agent.agent import AgentRun
 from support_agent.context import as_json, estimate, evidence
 from support_agent.domain import Answer, CaseStatus, DomainError
+from support_agent.planning import PlanRun
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,11 @@ class InvestigationWorkflow:
         return "read_status" if state["intent"] == "investigation" else "search"
 
     def autonomous(self, state):
-        return AgentRun(self.settings, self.knowledge, self.tools, self.agent_model, state).run()
+        if self.settings.investigation_mode == "plan" and state["intent"] == "investigation":
+            runner = PlanRun
+        else:
+            runner = AgentRun
+        return runner(self.settings, self.knowledge, self.tools, self.agent_model, state).run()
 
     def ask_identifier(self, state):
         return {
