@@ -10,7 +10,7 @@ COPY alembic.ini ./
 COPY config ./config
 COPY examples ./examples
 RUN uv sync --frozen --no-dev \
-    && if [ "$SUPPORT_INSTALL_RERANKER" = 1 ]; then uv pip install -r requirements-reranker.txt; fi \
+    && if [ "$SUPPORT_INSTALL_RERANKER" = 1 ]; then uv pip install --python /app/.venv/bin/python -r requirements-reranker.txt; fi \
     && mkdir -p /app/data && chown -R 10001:10001 /app/data
 USER 10001:10001
 EXPOSE 8000
