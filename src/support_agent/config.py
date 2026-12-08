@@ -4,6 +4,8 @@ from typing import Literal
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from support_agent.access import LOCAL_ACTOR, Employee
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_prefix="SUPPORT_")
@@ -11,6 +13,8 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///data/support.db"
     checkpoint_path: Path = Path("data/checkpoints.sqlite")
     api_token: SecretStr = SecretStr("local-development-change-me")
+    employees: list[Employee] = Field(default_factory=list)
+    mcp_employee_id: str = LOCAL_ACTOR.id
     sources_config: Path = Path("config/sources.yaml")
     knowledge_dir: Path = Path("examples/knowledge")
     knowledge_database_url: SecretStr = SecretStr("")
@@ -28,6 +32,8 @@ class Settings(BaseSettings):
     embeddings_base_url: str = "http://127.0.0.1:11434"
     embeddings_api_key: SecretStr = SecretStr("")
     model_timeout: float = Field(default=60, gt=0, le=300)
+    context_tokens: int = Field(default=8192, ge=4096, le=32768)
+    response_tokens: int = Field(default=1200, ge=128, le=2048)
     max_model_calls: int = Field(default=3, ge=1, le=10)
     max_graph_steps: int = Field(default=16, ge=6, le=64)
     max_tool_calls: int = Field(default=4, ge=2, le=10)
@@ -48,13 +54,31 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_profiles(self):
+        ids = [LOCAL_ACTOR.id, *(employee.id for employee in self.employees)]
+        tokens = [
+            self.api_token.get_secret_value(),
+            *(employee.token.get_secret_value() for employee in self.employees),
+        ]
+        if len(set(ids)) != len(ids) or len(set(tokens)) != len(tokens) or not all(tokens):
+            raise ValueError("Идентификаторы и токены сотрудников должны быть уникальны")
+        if self.mcp_employee_id not in ids:
+            raise ValueError("SUPPORT_MCP_EMPLOYEE_ID отсутствует в настройках сотрудников")
         if self.reranker_dir is not None and self.search_mode != "hybrid":
             raise ValueError("Реранкер доступен для SUPPORT_SEARCH_MODE=hybrid")
+        if self.response_tokens > self.context_tokens // 2:
+            raise ValueError("Резерв ответа должен помещаться в половину контекста")
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("chunk_overlap должен быть меньше chunk_size")
         if "demo" in (self.chat_provider, self.embeddings_provider) and not self.demo_mode:
             raise ValueError("Демонстрационные адаптеры требуют SUPPORT_DEMO_MODE=true")
         return self
+
+    @property
+    def mcp_actor(self):
+        return next(
+            (employee.actor for employee in self.employees if employee.id == self.mcp_employee_id),
+            LOCAL_ACTOR,
+        )
 
     @property
     def embedding_signature(self) -> str:

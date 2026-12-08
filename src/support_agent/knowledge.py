@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pypdf import PdfReader
 from sqlalchemy import MetaData, Table, delete, select
 
+from support_agent.access import LOCAL_ACTOR, Actor, Role
 from support_agent.config import Settings
 from support_agent.db import IndexState, KnowledgeChunk, identifier, make_database
 from support_agent.domain import DependencyUnavailable, IndexMismatch, SourceHit
@@ -32,6 +33,7 @@ class SourceConfig(BaseModel):
     kind: str
     name: str = Field(pattern=r"^[a-zA-Z0-9_-]+$")
     path: str = "."
+    access_role: Role = "support"
     table: str = "knowledge_articles"
     id_column: str = "id"
     title_column: str = "title"
@@ -67,6 +69,7 @@ class FilesLoader(BaseLoader):
                         page_content=page.extract_text() or "",
                         metadata={
                             "source_id": f"{base_id}#page={page_number}",
+                            "document_key": (str(path.resolve()), page_number),
                             "title": path.stem,
                             "locator": f"{relative}, страница {page_number}",
                         },
@@ -76,6 +79,7 @@ class FilesLoader(BaseLoader):
                     page_content=path.read_text(encoding="utf-8"),
                     metadata={
                         "source_id": base_id,
+                        "document_key": (str(path.resolve()), None),
                         "title": path.stem,
                         "locator": relative,
                     },
@@ -111,6 +115,7 @@ class DatabaseLoader(BaseLoader):
                         page_content=str(body or ""),
                         metadata={
                             "source_id": f"{self.source.name}:{key}",
+                            "document_key": (self.source.table, key),
                             "title": str(title),
                             "locator": f"{self.source.table}/{key}",
                         },
@@ -164,6 +169,7 @@ class KnowledgeService:
         if len({source.name for source in config.sources}) != len(config.sources):
             raise ValueError("Названия источников должны быть уникальны")
         docs = []
+        roles = {}
         for source in config.sources:
             if source.kind == "files":
                 loader = FilesLoader(self.settings.knowledge_dir, source)
@@ -174,7 +180,15 @@ class KnowledgeService:
                 )
             else:
                 raise ValueError("Неизвестный тип источника")
-            docs.extend(loader.load())
+            for doc in loader.lazy_load():
+                key = (source.kind, doc.metadata["document_key"])
+                if roles.setdefault(key, source.access_role) != source.access_role:
+                    raise ValueError("Документ принадлежит источникам с разными правами")
+                doc.metadata["access_role"] = source.access_role
+                doc.metadata["document_hash"] = hashlib.sha256(
+                    doc.page_content.encode()
+                ).hexdigest()
+                docs.append(doc)
         return docs
 
     def ingest(self) -> dict:
@@ -214,6 +228,8 @@ class KnowledgeService:
                             content=content,
                             embedding=vector,
                             checksum=checksum,
+                            access_role=chunk.metadata["access_role"],
+                            document_hash=chunk.metadata["document_hash"],
                             signature=self.settings.embedding_signature,
                         )
                     )
@@ -233,10 +249,10 @@ class KnowledgeService:
                 "generation": generation,
             }
 
-    def search(self, query: str, limit: int = 4) -> list[dict]:
-        return self.retrieve(query, limit).hits
+    def search(self, query: str, limit: int = 4, *, actor: Actor = LOCAL_ACTOR) -> list[dict]:
+        return self.retrieve(query, limit, actor=actor).hits
 
-    def retrieve(self, query: str, limit: int = 4) -> SearchResult:
+    def retrieve(self, query: str, limit: int = 4, *, actor: Actor = LOCAL_ACTOR) -> SearchResult:
         if not query.strip() or len(query) > 4000 or not 1 <= limit <= 10:
             raise ValueError("Некорректный запрос поиска или лимит")
         mode = self.settings.search_mode
@@ -251,16 +267,22 @@ class KnowledgeService:
                 return SearchResult([], mode, state.generation if state else None)
             generation = state.generation
             degradation = None
+            allowed = ["support", "specialist"] if actor.role == "specialist" else ["support"]
+            access_filter = KnowledgeChunk.access_role.in_(allowed)
             semantic = {}
             if mode != "bm25":
                 try:
-                    semantic = dict(list(self._semantic(db, state, query, depth).items())[:depth])
+                    semantic = dict(
+                        list(self._semantic(db, state, query, depth, access_filter).items())[:depth]
+                    )
                 except DependencyUnavailable:
                     if mode != "hybrid" or not self.settings.lexical_fallback:
                         raise
                     mode, degradation = "bm25", "embeddings_unavailable"
             lexical = (
-                self._lexical(db, generation, query, depth) if mode in {"bm25", "hybrid"} else {}
+                self._lexical(db, (generation, actor.role), query, depth, access_filter)
+                if mode in {"bm25", "hybrid"}
+                else {}
             )
             if mode == "hybrid":
                 scores = reciprocal_rank_fusion(semantic, lexical, k=self.settings.rrf_k)
@@ -283,6 +305,9 @@ class KnowledgeService:
                     text="\n\n".join(chunk.content for chunk in list(fragments.values())[:3]),
                     score=round(scores[source], 5),
                 ).model_dump()
+                hit["index_generation"] = generation
+                if row.document_hash:
+                    hit["document_sha256"] = row.document_hash
                 if mode != "vector":
                     hit["search_mode"] = mode
                 if degradation:
@@ -308,7 +333,7 @@ class KnowledgeService:
                     hit["search_degradation"] = degradation
         return SearchResult(hits[:limit], mode, generation, degradation)
 
-    def _semantic(self, db, state, query, depth):
+    def _semantic(self, db, state, query, depth, access_filter):
         if state.signature != self.settings.embedding_signature:
             raise IndexMismatch("Модель эмбеддингов изменена, выполните переиндексацию")
         try:
@@ -323,6 +348,7 @@ class KnowledgeService:
                 (row, 1.0 - float(dist))
                 for row, dist in db.execute(
                     select(KnowledgeChunk, distance)
+                    .where(access_filter)
                     .order_by(distance, KnowledgeChunk.id)
                     .limit(depth * 3)
                 )
@@ -331,7 +357,7 @@ class KnowledgeService:
             rows = sorted(
                 (
                     (row, cosine(row.embedding, vector))
-                    for row in db.scalars(select(KnowledgeChunk))
+                    for row in db.scalars(select(KnowledgeChunk).where(access_filter))
                 ),
                 key=lambda pair: (-pair[1], pair[0].id),
             )
@@ -345,11 +371,13 @@ class KnowledgeService:
             if fragments[0][1] >= cutoff
         )
 
-    def _lexical(self, db, generation, query, depth):
+    def _lexical(self, db, cache_key, query, depth, access_filter):
         with self.lexical_lock:
-            if self.lexical_snapshot is None or self.lexical_snapshot[0] != generation:
-                documents = db.execute(select(KnowledgeChunk.id, KnowledgeChunk.content)).all()
-                self.lexical_snapshot = (generation, BM25(documents))
+            if self.lexical_snapshot is None or self.lexical_snapshot[0] != cache_key:
+                documents = db.execute(
+                    select(KnowledgeChunk.id, KnowledgeChunk.content).where(access_filter)
+                ).all()
+                self.lexical_snapshot = (cache_key, BM25(documents))
             index = self.lexical_snapshot[1]
         scores = dict(index.rank(query))
         references = list(scores)[: depth * 3]
@@ -357,7 +385,9 @@ class KnowledgeService:
             return {}
         rows = {
             row.id: row
-            for row in db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.id.in_(references)))
+            for row in db.scalars(
+                select(KnowledgeChunk).where(access_filter, KnowledgeChunk.id.in_(references))
+            )
         }
         return dict(
             list(self._group((rows[key], scores[key]) for key in references).items())[:depth]

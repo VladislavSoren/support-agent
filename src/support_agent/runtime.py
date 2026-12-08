@@ -54,6 +54,7 @@ class Runtime:
                 self.tools,
                 self.chat,
                 self.checkpointer,
+                self.knowledge,
             )
             self.approvals = ApprovalWorkflow(self.actions, self.checkpointer, self.locks)
             self.actions.on_prepare = self.approvals.start

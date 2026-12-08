@@ -28,6 +28,7 @@ def tool_result(operation):
 def create_mcp(settings=None, runtime=None):
     settings = settings or Settings()
     holder = {"runtime": runtime}
+    actor = settings.mcp_actor
 
     @asynccontextmanager
     async def lifespan(server):
@@ -52,6 +53,7 @@ def create_mcp(settings=None, runtime=None):
         return tool_result(
             lambda: holder["runtime"].knowledge.search(
                 **SearchInput(query=query, limit=limit).model_dump(),
+                actor=actor,
             )
         )
 
@@ -77,6 +79,7 @@ def create_mcp(settings=None, runtime=None):
                 **PrepareInput(
                     case_id=case_id, phone=phone, text=text, strategy=strategy
                 ).model_dump(),
+                actor=actor,
             )
         )
 

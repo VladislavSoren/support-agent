@@ -5,6 +5,7 @@ import json
 
 from sqlalchemy import select
 
+from support_agent.access import LOCAL_ACTOR, Actor, require_case
 from support_agent.db import Case, Draft, Event, identifier
 from support_agent.domain import Conflict, DependencyUnavailable, DraftInput, NotFound
 from support_agent.locks import OperationLocks
@@ -34,13 +35,20 @@ class ActionService:
         self.locks = OperationLocks(sessions.kw["bind"])
         self.on_prepare = None
 
-    def prepare(self, case_id: str, phone: str, text: str, strategy: str = "sms") -> dict:
+    def prepare(
+        self,
+        case_id: str,
+        phone: str,
+        text: str,
+        strategy: str = "sms",
+        *,
+        actor: Actor = LOCAL_ACTOR,
+    ) -> dict:
         payload = DraftInput(phone=phone, text=text, strategy=strategy).model_dump()
         payload["route"] = "priority"
         with self.locks.acquire("case:" + case_id):
             with self.sessions.begin() as db:
-                if db.get(Case, case_id) is None:
-                    raise NotFound("Обращение не найдено")
+                require_case(db.get(Case, case_id), actor)
                 # New drafts supersede pending proposals, never submitted operations.
                 for old in db.scalars(
                     select(Draft)
@@ -73,26 +81,38 @@ class ActionService:
             self.on_prepare(view["id"])
         return view
 
-    def get(self, draft_id: str) -> dict:
+    @staticmethod
+    def _require_draft(db, row, actor):
+        if row is None:
+            raise NotFound("Черновик не найден")
+        if actor is not None:
+            require_case(db.get(Case, row.case_id), actor, "Черновик не найден")
+        return row
+
+    def get(self, draft_id: str, *, actor: Actor | None = LOCAL_ACTOR) -> dict:
         with self.sessions() as db:
             row = db.get(Draft, draft_id)
-            if row is None:
-                raise NotFound("Черновик не найден")
-            return draft_view(row)
+            return draft_view(self._require_draft(db, row, actor))
 
-    def delivery(self, draft_id: str) -> dict:
-        draft = self.get(draft_id)
+    def delivery(self, draft_id: str, *, actor: Actor = LOCAL_ACTOR) -> dict:
+        draft = self.get(draft_id, actor=actor)
         notification_id = draft["result"].get("notification_id")
         if draft["status"] != "submitted" or not notification_id:
             raise Conflict("Уведомление ещё не принято сервисом доставки")
         return self.notifications.get(notification_id)
 
-    def edit(self, draft_id: str, expected_version: int, payload: DraftInput) -> dict:
+    def edit(
+        self,
+        draft_id: str,
+        expected_version: int,
+        payload: DraftInput,
+        *,
+        actor: Actor = LOCAL_ACTOR,
+    ) -> dict:
         with self.locks.acquire("draft:" + draft_id):
             with self.sessions.begin() as db:
                 row = db.get(Draft, draft_id, with_for_update=True)
-                if row is None:
-                    raise NotFound("Черновик не найден")
+                self._require_draft(db, row, actor)
                 if row.version != expected_version or row.status != "pending":
                     raise Conflict("Черновик уже изменён или решение принято")
                 row.payload = {**payload.model_dump(), "route": "priority"}
@@ -109,12 +129,13 @@ class ActionService:
                 )
         return view
 
-    def decide(self, draft_id: str, version: int, approved: bool) -> dict:
+    def decide(
+        self, draft_id: str, version: int, approved: bool, *, actor: Actor = LOCAL_ACTOR
+    ) -> dict:
         with self.locks.acquire("draft:" + draft_id):
             with self.sessions.begin() as db:
                 row = db.get(Draft, draft_id, with_for_update=True)
-                if row is None:
-                    raise NotFound("Черновик не найден")
+                self._require_draft(db, row, actor)
                 if row.version != version:
                     raise Conflict("Версия черновика изменилась, проверьте новый текст")
                 if row.status in {"submitted", "approved", "unknown"} and approved:

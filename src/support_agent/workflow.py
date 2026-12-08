@@ -1,11 +1,13 @@
-import json
 import logging
+from time import perf_counter
 from typing import TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from support_agent.access import LOCAL_ACTOR, Actor, Role
+from support_agent.context import as_json, estimate, evidence
 from support_agent.domain import Answer, CaseStatus, DomainError
 
 logger = logging.getLogger(__name__)
@@ -31,6 +33,10 @@ sent: подтверждение доставки пока не получено
 
 class InvestigationState(TypedDict, total=False):
     case_id: str
+    actor_id: str
+    actor_role: Role
+    diagnostics: dict
+    actions: list[dict]
     question: str
     intent: str
     notification_id: str | None
@@ -44,10 +50,11 @@ class InvestigationState(TypedDict, total=False):
 
 
 class InvestigationWorkflow:
-    def __init__(self, settings, tools, chat, checkpointer):
+    def __init__(self, settings, tools, chat, checkpointer, knowledge):
         self.settings = settings
         self.tools = tools
         self.chat = chat
+        self.knowledge = knowledge
         graph = StateGraph(InvestigationState)
         graph.add_node("route", lambda state: {})
         graph.add_node("ask_identifier", self.ask_identifier)
@@ -87,7 +94,11 @@ class InvestigationWorkflow:
                 {"notification_id": state["notification_id"]},
                 state,
             )
-            return {"notification": result, "tool_calls": state["tool_calls"] + 1}
+            return {
+                "notification": result,
+                "tool_calls": state["tool_calls"] + 1,
+                "actions": [{"tool": "get_notification_status", "status": "ok"}],
+            }
         except (DomainError, ValueError) as error:
             return {"error": str(error), "tool_calls": state["tool_calls"] + 1}
 
@@ -99,15 +110,24 @@ class InvestigationWorkflow:
         if notification:
             query += " " + notification["status"] + " " + (notification.get("reason") or "")
         try:
-            sources = self._invoke_tool(
-                "search_knowledge",
-                {
-                    "query": query[:4000],
-                    "limit": self.settings.search_limit,
+            actor = Actor(state.get("actor_id", LOCAL_ACTOR.id), state.get("actor_role", "support"))
+            started = perf_counter()
+            result = self.knowledge.retrieve(query[:4000], self.settings.search_limit, actor=actor)
+            return {
+                "sources": result.hits,
+                "tool_calls": state["tool_calls"] + 1,
+                "diagnostics": {
+                    "mode": "workflow",
+                    "search_mode": result.mode,
+                    "index_generation": result.generation,
+                    "search_degradation": result.degradation,
+                    "retrieval_ms": round((perf_counter() - started) * 1000, 1),
                 },
-                state,
-            )
-            return {"sources": sources, "tool_calls": state["tool_calls"] + 1}
+                "actions": [
+                    *state.get("actions", []),
+                    {"tool": "search_knowledge", "status": "ok"},
+                ],
+            }
         except DomainError as error:
             return {"error": str(error), "tool_calls": state["tool_calls"] + 1}
         except Exception:
@@ -139,11 +159,18 @@ class InvestigationWorkflow:
                 "status": CaseStatus.ESCALATED,
             }
         try:
-            payload = {key: state.get(key) for key in ("question", "notification", "sources")}
+            budget = (
+                self.settings.context_tokens
+                - self.settings.response_tokens
+                - estimate(SYSTEM_PROMPT)
+                - 512
+            )
+            payload = evidence(state["question"], state["notification"], state["sources"], budget)
+            started = perf_counter()
             message = self.chat.invoke(
                 [
                     SystemMessage(content=SYSTEM_PROMPT),
-                    HumanMessage(content=json.dumps(payload, ensure_ascii=False)),
+                    HumanMessage(content=as_json(payload)),
                 ]
             )
             content = message.content
@@ -156,19 +183,27 @@ class InvestigationWorkflow:
             if content.startswith(fence):
                 content = content.split("\n", 1)[1].rsplit(fence, 1)[0]
             answer = Answer.model_validate_json(content)
-            allowed = {row["source_id"] for row in state.get("sources", [])}
+            allowed = {row["source_id"] for row in payload["sources"]}
             if set(answer.source_ids) - allowed:
                 raise ValueError("Модель сослалась на отсутствующий источник")
-            if state.get("sources") and not answer.source_ids and not answer.needs_human:
+            if allowed and not answer.source_ids and not answer.needs_human:
                 raise ValueError("Ответ по документам должен содержать источники")
             return {
                 "answer": answer.model_dump(),
+                "diagnostics": {
+                    **state.get("diagnostics", {}),
+                    "answer_ms": round((perf_counter() - started) * 1000, 1),
+                    "estimated_input_tokens": estimate(SYSTEM_PROMPT) + estimate(payload),
+                    "model_token_usage": getattr(message, "usage_metadata", None),
+                    "structured_answer_valid": True,
+                },
                 "status": CaseStatus.ESCALATED if answer.needs_human else CaseStatus.ANSWERED,
                 "model_calls": state["model_calls"] + 1,
             }
         except Exception:
             logger.warning("model_answer_failed case_id=%s", state["case_id"])
             return {
+                "diagnostics": {**state.get("diagnostics", {}), "structured_answer_valid": False},
                 "answer": Answer(
                     text="Не удалось подготовить проверяемый ответ. Данные API и источники доступны ниже",
                     needs_human=True,
@@ -190,14 +225,16 @@ class ApprovalWorkflow:
         graph = StateGraph(ActionState)
         graph.add_node("review", self.review)
         graph.add_node("execute", lambda state: {"result": actions.execute(state["draft_id"])})
-        graph.add_node("cancel", lambda state: {"result": actions.get(state["draft_id"])})
+        graph.add_node(
+            "cancel", lambda state: {"result": actions.get(state["draft_id"], actor=None)}
+        )
         graph.add_edge(START, "review")
         graph.add_edge("execute", END)
         graph.add_edge("cancel", END)
         self.graph = graph.compile(checkpointer=checkpointer)
 
     def review(self, state) -> Command:
-        draft = self.actions.get(state["draft_id"])
+        draft = self.actions.get(state["draft_id"], actor=None)
         decision = interrupt({"kind": "notification_approval", "draft": draft})
         return Command(goto="execute" if decision is True else "cancel")
 
@@ -211,9 +248,9 @@ class ApprovalWorkflow:
             if not snapshot.values:
                 self.graph.invoke({"draft_id": draft_id}, config)
 
-    def decide(self, draft_id, version, approved):
+    def decide(self, draft_id, version, approved, *, actor: Actor = LOCAL_ACTOR):
         with self.locks.acquire("workflow:" + draft_id):
-            row = self.actions.decide(draft_id, version, approved)
+            row = self.actions.decide(draft_id, version, approved, actor=actor)
             config = self.config(draft_id)
             snapshot = self.graph.get_state(config)
             if not snapshot.values:
@@ -223,4 +260,4 @@ class ApprovalWorkflow:
                 self.graph.invoke(Command(resume=approved), config)
             elif approved and row["status"] in {"approved", "unknown"}:
                 self.actions.execute(draft_id)
-            return self.actions.get(draft_id)
+            return self.actions.get(draft_id, actor=actor)

@@ -1,7 +1,8 @@
 from sqlalchemy import select
 
+from support_agent.access import LOCAL_ACTOR, Actor, require_case
 from support_agent.db import Case, Draft, Event, identifier
-from support_agent.domain import CaseInput, MessageInput, NotFound
+from support_agent.domain import CaseInput, MessageInput
 
 
 class CaseService:
@@ -11,10 +12,12 @@ class CaseService:
         self.locks = locks
         self.max_graph_steps = max_graph_steps
 
-    def create(self, payload: CaseInput):
+    def create(self, payload: CaseInput, *, actor: Actor = LOCAL_ACTOR):
         with self.sessions.begin() as db:
             row = Case(
                 id=identifier(),
+                owner_id=actor.id,
+                access_role=actor.role,
                 question=payload.question,
                 intent=payload.intent,
                 notification_id=payload.notification_id,
@@ -23,27 +26,27 @@ class CaseService:
             db.flush()
             case_id = row.id
             db.add(Event(case_id=case_id, kind="case_created", details={}))
-        return self.run(case_id)
+        return self.run(case_id, actor=actor)
 
-    def message(self, case_id: str, payload: MessageInput):
+    def message(self, case_id: str, payload: MessageInput, *, actor: Actor = LOCAL_ACTOR):
         with self.locks.acquire("case:" + case_id):
             with self.sessions.begin() as db:
-                row = db.get(Case, case_id)
-                if row is None:
-                    raise NotFound("Обращение не найдено")
+                row = require_case(db.get(Case, case_id), actor)
                 row.question = (row.question + "\nУточнение: " + payload.text)[-8000:]
                 if payload.notification_id:
                     row.notification_id = payload.notification_id
-        return self.run(case_id)
+        return self.run(case_id, actor=actor)
 
-    def run(self, case_id):
+    def run(self, case_id, *, actor: Actor = LOCAL_ACTOR):
         with self.locks.acquire("case:" + case_id):
             with self.sessions() as db:
-                row = db.get(Case, case_id)
-                if row is None:
-                    raise NotFound("Обращение не найдено")
+                row = require_case(db.get(Case, case_id), actor)
                 state = {
                     "case_id": case_id,
+                    "actor_id": actor.id,
+                    "actor_role": row.access_role,
+                    "diagnostics": {},
+                    "actions": [],
                     "question": row.question,
                     "intent": row.intent,
                     "notification_id": row.notification_id,
@@ -72,19 +75,19 @@ class CaseService:
                         case_id=case_id,
                         kind="investigation_completed",
                         details={
+                            **result.get("diagnostics", {}),
+                            "actions": result.get("actions", []),
                             "status": row.status,
                             "tool_calls": result["tool_calls"],
                             "model_calls": result["model_calls"],
                         },
                     )
                 )
-        return self.get(case_id)
+        return self.get(case_id, actor=actor)
 
-    def get(self, case_id):
+    def get(self, case_id, *, actor: Actor = LOCAL_ACTOR):
         with self.sessions() as db:
-            row = db.get(Case, case_id)
-            if row is None:
-                raise NotFound("Обращение не найдено")
+            row = require_case(db.get(Case, case_id), actor)
             drafts = db.scalars(
                 select(Draft).where(Draft.case_id == case_id).order_by(Draft.created_at)
             ).all()
@@ -111,9 +114,14 @@ class CaseService:
                 ],
             }
 
-    def list(self):
+    def list(self, *, actor: Actor = LOCAL_ACTOR):
         with self.sessions() as db:
             return [
                 {"id": row.id, "question": row.question[:120], "status": row.status}
-                for row in db.scalars(select(Case).order_by(Case.created_at.desc()).limit(100))
+                for row in db.scalars(
+                    select(Case)
+                    .where(Case.owner_id == actor.id, Case.access_role.in_(("support", actor.role)))
+                    .order_by(Case.created_at.desc())
+                    .limit(100)
+                )
             ]

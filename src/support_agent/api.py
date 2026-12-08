@@ -10,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
 
+from support_agent.access import LOCAL_ACTOR, Actor
 from support_agent.config import Settings
 from support_agent.domain import (
     CaseInput,
@@ -52,16 +53,22 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     security = HTTPBearer(auto_error=False)
 
     def authorize(credentials: HTTPAuthorizationCredentials | None = Depends(security)):
-        expected = settings.api_token.get_secret_value()
-        if not credentials or not secrets.compare_digest(
-            credentials.credentials.encode("utf-8"),
-            expected.encode("utf-8"),
-        ):
-            raise HTTPException(
-                401, "Требуется токен сотрудника", headers={"WWW-Authenticate": "Bearer"}
-            )
+        if credentials:
+            candidates = [
+                (LOCAL_ACTOR, settings.api_token),
+                *((employee.actor, employee.token) for employee in settings.employees),
+            ]
+            for actor, token in candidates:
+                if secrets.compare_digest(
+                    credentials.credentials.encode("utf-8"),
+                    token.get_secret_value().encode("utf-8"),
+                ):
+                    return actor
+        raise HTTPException(
+            401, "Требуется токен сотрудника", headers={"WWW-Authenticate": "Bearer"}
+        )
 
-    protected = [Depends(authorize)]
+    protected = Depends(authorize)
 
     @app.middleware("http")
     async def request_context(request: Request, call_next):
@@ -109,7 +116,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         except Exception:
             return JSONResponse({"status": "not_ready"}, status_code=503)
 
-    @app.get("/api/profile", dependencies=protected)
+    @app.get("/api/profile", dependencies=[protected])
     def profile():
         return {
             "demo_mode": settings.demo_mode,
@@ -119,50 +126,52 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             "embeddings_model": settings.embeddings_model,
         }
 
-    @app.get("/api/cases", dependencies=protected)
-    def cases(request: Request):
-        return request.app.state.runtime.cases.list()
+    @app.get("/api/cases")
+    def cases(request: Request, actor: Actor = protected):
+        return request.app.state.runtime.cases.list(actor=actor)
 
-    @app.post("/api/cases", dependencies=protected, status_code=201)
-    def create_case(payload: CaseInput, request: Request):
-        return request.app.state.runtime.cases.create(payload)
+    @app.post("/api/cases", status_code=201)
+    def create_case(payload: CaseInput, request: Request, actor: Actor = protected):
+        return request.app.state.runtime.cases.create(payload, actor=actor)
 
-    @app.get("/api/cases/{case_id}", dependencies=protected)
-    def get_case(case_id: str, request: Request):
-        return request.app.state.runtime.cases.get(case_id)
+    @app.get("/api/cases/{case_id}")
+    def get_case(case_id: str, request: Request, actor: Actor = protected):
+        return request.app.state.runtime.cases.get(case_id, actor=actor)
 
-    @app.post("/api/cases/{case_id}/messages", dependencies=protected)
-    def message(case_id: str, payload: MessageInput, request: Request):
-        return request.app.state.runtime.cases.message(case_id, payload)
+    @app.post("/api/cases/{case_id}/messages")
+    def message(case_id: str, payload: MessageInput, request: Request, actor: Actor = protected):
+        return request.app.state.runtime.cases.message(case_id, payload, actor=actor)
 
-    @app.post("/api/cases/{case_id}/drafts", dependencies=protected, status_code=201)
-    def prepare(case_id: str, payload: DraftInput, request: Request):
-        return request.app.state.runtime.tools["prepare_notification"].invoke(
-            {**payload.model_dump(), "case_id": case_id},
+    @app.post("/api/cases/{case_id}/drafts", status_code=201)
+    def prepare(case_id: str, payload: DraftInput, request: Request, actor: Actor = protected):
+        return request.app.state.runtime.actions.prepare(
+            case_id, **payload.model_dump(), actor=actor
         )
 
-    @app.get("/api/drafts/{draft_id}", dependencies=protected)
-    def draft(draft_id: str, request: Request):
-        return request.app.state.runtime.actions.get(draft_id)
+    @app.get("/api/drafts/{draft_id}")
+    def draft(draft_id: str, request: Request, actor: Actor = protected):
+        return request.app.state.runtime.actions.get(draft_id, actor=actor)
 
-    @app.get("/api/drafts/{draft_id}/delivery", dependencies=protected)
-    def delivery(draft_id: str, request: Request):
-        return request.app.state.runtime.actions.delivery(draft_id)
+    @app.get("/api/drafts/{draft_id}/delivery")
+    def delivery(draft_id: str, request: Request, actor: Actor = protected):
+        return request.app.state.runtime.actions.delivery(draft_id, actor=actor)
 
-    @app.patch("/api/drafts/{draft_id}", dependencies=protected)
-    def edit(draft_id: str, payload: DraftEdit, request: Request):
+    @app.patch("/api/drafts/{draft_id}")
+    def edit(draft_id: str, payload: DraftEdit, request: Request, actor: Actor = protected):
         return request.app.state.runtime.actions.edit(
             draft_id,
             payload.version,
             DraftInput.model_validate(payload.model_dump(exclude={"version"})),
+            actor=actor,
         )
 
-    @app.post("/api/drafts/{draft_id}/decision", dependencies=protected)
-    def decide(draft_id: str, payload: DecisionInput, request: Request):
+    @app.post("/api/drafts/{draft_id}/decision")
+    def decide(draft_id: str, payload: DecisionInput, request: Request, actor: Actor = protected):
         return request.app.state.runtime.approvals.decide(
             draft_id,
             payload.version,
             payload.approved,
+            actor=actor,
         )
 
     @app.get("/")
