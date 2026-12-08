@@ -15,6 +15,7 @@ from support_agent.context import (
     evidence,
     message_cost,
     notification_context,
+    tool_deadline,
 )
 from support_agent.domain import Answer, CaseStatus, DomainError
 from support_agent.tools import NotificationInput, SearchInput
@@ -129,17 +130,19 @@ class AgentRun:
                 return {"error": "duplicate_call"}
             self.seen.add(signature)
             if name == "get_notification_status":
-                result = self.tools[name].invoke(arguments)
+                with tool_deadline(self.deadline):
+                    result = self.tools[name].invoke(arguments)
                 if result["notification_id"] != self.state["notification_id"]:
                     return {"error": "notification_id_out_of_scope"}
                 self.notification = result
                 output = {"notification": notification_context(result)}
             else:
-                result = self.knowledge.retrieve(
-                    arguments["query"],
-                    min(arguments["limit"], self.settings.search_limit),
-                    actor=self.actor,
-                )
+                with tool_deadline(self.deadline):
+                    result = self.knowledge.retrieve(
+                        arguments["query"],
+                        min(arguments["limit"], self.settings.search_limit),
+                        actor=self.actor,
+                    )
                 self.search_mode = result.mode
                 self.degradation = result.degradation or self.degradation
                 if self.generation is not None and self.generation != result.generation:
@@ -156,6 +159,9 @@ class AgentRun:
                     ]
                 }
                 self.search_ms += (monotonic() - started) * 1000
+            if self.remaining() <= 0:
+                self.error = "deadline"
+                return {"error": "deadline"}
             trace["status"] = "ok"
             return output
         except ValidationError:

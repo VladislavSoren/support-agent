@@ -1,8 +1,27 @@
 """Ограничение данных для модели при отсутствии её точного токенизатора."""
 
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
+from time import monotonic
 
 from langchain_core.messages import message_to_dict
+
+_deadline = ContextVar("tool_deadline", default=None)
+
+
+@contextmanager
+def tool_deadline(deadline):
+    active = _deadline.set(deadline)
+    try:
+        yield
+    finally:
+        _deadline.reset(active)
+
+
+def deadline_remaining():
+    current = _deadline.get()
+    return None if current is None else max(0.001, current - monotonic())
 
 
 def as_json(value) -> str:

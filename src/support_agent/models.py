@@ -15,6 +15,7 @@ from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from openai import OpenAI
 
 from support_agent.config import Settings
+from support_agent.context import deadline_remaining
 from support_agent.domain import DependencyUnavailable
 
 
@@ -144,11 +145,25 @@ def build_chat(settings: Settings) -> BaseChatModel:
     )
 
 
+class LocalOllamaEmbeddings(OllamaEmbeddings):
+    def embed_query(self, text):
+        remaining = deadline_remaining()
+        if remaining is None:
+            return super().embed_query(text)
+        response = httpx.post(
+            self.base_url.rstrip("/") + "/api/embed",
+            json={"model": self.model, "input": [text]},
+            timeout=min(remaining, self.client_kwargs["timeout"]),
+        )
+        response.raise_for_status()
+        return response.json()["embeddings"][0]
+
+
 def build_embeddings(settings: Settings) -> Embeddings:
     if settings.embeddings_provider == "demo":
         return DemoEmbeddings()
     if settings.embeddings_provider == "ollama":
-        return OllamaEmbeddings(
+        return LocalOllamaEmbeddings(
             model=settings.embeddings_model,
             base_url=settings.embeddings_base_url,
             client_kwargs={"timeout": settings.model_timeout},

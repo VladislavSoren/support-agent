@@ -4,6 +4,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from support_agent.context import deadline_remaining
 from support_agent.domain import Conflict, DependencyUnavailable, NotFound
 
 
@@ -27,6 +28,7 @@ class NotificationResult(BaseModel):
 
 class NotificationClient:
     def __init__(self, base_url: str, token: str, timeout=10, transport=None):
+        self.timeout = timeout
         self.client = httpx.Client(
             base_url=base_url.rstrip("/"),
             timeout=timeout,
@@ -40,6 +42,9 @@ class NotificationClient:
 
     def _request(self, method: str, path: str, **kwargs) -> dict:
         try:
+            remaining = deadline_remaining()
+            if remaining is not None:
+                kwargs["timeout"] = min(remaining, self.timeout)
             response = self.client.request(method, path, **kwargs)
             if response.status_code == 404:
                 raise NotFound("Уведомление не найдено, проверьте идентификатор")
