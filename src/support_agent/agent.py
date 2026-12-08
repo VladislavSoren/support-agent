@@ -36,7 +36,8 @@ ANSWER_PROMPT = """Подготовь краткий ответ сотрудни
 sent — принятие провайдером, delivered — зарегистрированное подтверждение,
 unknown — результат не установлен, причина берётся только из поля reason.
 При unknown сохраняй неопределённость и не предлагай новую отправку. Если инструкция
-разрешает повтор исходного запроса, уточни требование того же ключа и неизменного тела.
+разрешает повтор исходного запроса, назови заголовок Idempotency-Key, его прежнее значение
+и неизменное тело. notification_id используется для чтения статуса, это отдельный идентификатор.
 Укажи идентификаторы всех использованных источников из списка. Не утверждай, что выполнена отправка."""
 
 
@@ -188,6 +189,18 @@ class AgentRun:
             or (self.state["intent"] == "investigation" and not self.notification)
         ]
 
+    def action_hint(self):
+        if self.notification and not self.sources:
+            return HumanMessage(
+                content="Фактический статус уже получен. Вызови search_knowledge, чтобы найти "
+                "применимые правила по вопросу сотрудника. Сейчас нужен вызов инструмента."
+            )
+        if self.sources and self.state["intent"] == "investigation" and not self.notification:
+            return HumanMessage(
+                content="Инструкции найдены. Вызови get_notification_status только с ID из обращения."
+            )
+        return None
+
     def collect(self):
         prefix = [
             SystemMessage(content=TOOL_PROMPT),
@@ -203,10 +216,14 @@ class AgentRun:
         history = []
         while self.calls < self.settings.max_model_calls - 1:
             tools = self.select_tools()
-            messages = prefix + [message for exchange in history for message in exchange]
+            hint = self.action_hint()
+            suffix = [hint] if hint else []
+            messages = prefix + [message for exchange in history for message in exchange] + suffix
             while history and message_cost(messages) + estimate(tools) > self.budget:
                 history.pop(0)
-                messages = prefix + [message for exchange in history for message in exchange]
+                messages = (
+                    prefix + [message for exchange in history for message in exchange] + suffix
+                )
             result = self.invoke(messages, tools=tools)
             remaining = self.settings.max_tool_calls - len(self.actions)
             calls = result.tool_calls[:remaining]

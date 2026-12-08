@@ -267,3 +267,26 @@ def test_agent_needs_document_evidence_even_when_status_is_known(runtime_factory
     assert case["events"][-1]["details"]["error_code"] == "insufficient_evidence"
     assert len(model.requests) == 2
     assert [item["function"]["name"] for item in model.requests[1][1]] == ["search_knowledge"]
+
+
+def test_retry_plan_retrieves_idempotency_evidence(runtime_factory):
+    model = Model(
+        [
+            AIMessage(content='{"queries":["sent провайдером", "дальнейшие действия"]}'),
+            answer(["instructions:delivery.md", "instructions:retry.md"]),
+        ]
+    )
+    runtime = configure(runtime_factory(), model)
+    runtime.settings.investigation_mode = "plan"
+    (runtime.settings.knowledge_dir / "retry.md").write_text(
+        "Повтор исходного запроса использует прежний Idempotency-Key и неизменное тело."
+    )
+    runtime.knowledge.ingest()
+    result = runtime.cases.create(
+        CaseInput(
+            question="Проверь статус и можно ли повторить запрос",
+            notification_id="notification-1",
+        )
+    )
+    assert "instructions:retry.md" in result["answer"]["source_ids"]
+    assert result["events"][-1]["details"]["covered_topics"] == 2
