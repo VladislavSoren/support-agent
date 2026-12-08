@@ -63,7 +63,7 @@ demo:
 	@test -f "$(NOTIFICATION_REPOSITORY)/services/dispatcher/pyproject.toml" || (echo "Нужен соседний notification-service или NOTIFICATION_REPOSITORY" && exit 1)
 	$(DEMO) up --build -d --wait
 	$(DEMO) exec -T app support-agent seed-demo
-	@echo "Откройте http://localhost:8090, токен local-demo-operator"
+	@echo "Откройте http://$$($(DEMO) port app 8000), токен local-demo-operator"
 demo-check:
 	$(UV) run --frozen $(PYTHON) scripts/check_demo.py
 demo-down:
