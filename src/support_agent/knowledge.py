@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import math
 import re
 from collections.abc import Iterator
@@ -21,6 +22,9 @@ from support_agent.db import IndexState, KnowledgeChunk, identifier, make_databa
 from support_agent.domain import DependencyUnavailable, IndexMismatch, SourceHit
 from support_agent.locks import OperationLocks
 from support_agent.ranking import BM25, reciprocal_rank_fusion
+from support_agent.reranking import OnnxReranker
+
+logger = logging.getLogger(__name__)
 
 
 class SourceConfig(BaseModel):
@@ -137,13 +141,21 @@ class SearchResult:
 
 
 class KnowledgeService:
-    def __init__(self, settings: Settings, sessions, embeddings):
+    def __init__(self, settings: Settings, sessions, embeddings, reranker=None):
         self.settings = settings
         self.sessions = sessions
         self.embeddings = embeddings
         self.locks = OperationLocks(sessions.kw["bind"])
         self.lexical_lock = Lock()
         self.lexical_snapshot = None
+        self.reranker = reranker
+        if self.reranker is None and settings.reranker_dir is not None:
+            self.reranker = OnnxReranker(
+                settings.reranker_dir,
+                settings.reranker_batch,
+                settings.reranker_max_tokens,
+                settings.reranker_threads,
+            )
 
     def documents(self) -> list[Document]:
         config = SourceList.model_validate(
@@ -258,7 +270,8 @@ class KnowledgeService:
                     for source, fragments in (lexical if mode == "bm25" else semantic).items()
                 }
             hits = []
-            for source in list(scores)[:limit]:
+            rerank = self.reranker is not None and mode == "hybrid"
+            for source in list(scores)[: depth if rerank else limit]:
                 fragments = {
                     row.id: row for row, _ in lexical.get(source, []) + semantic.get(source, [])
                 }
@@ -275,7 +288,25 @@ class KnowledgeService:
                 if degradation:
                     hit["search_degradation"] = degradation
                 hits.append(hit)
-            return SearchResult(hits, mode, generation, degradation)
+        if rerank and hits:
+            try:
+                reranked = self.reranker.score(query, [hit["text"] for hit in hits])
+                if len(reranked) != len(hits) or not all(
+                    math.isfinite(score) for score in reranked
+                ):
+                    raise ValueError("Некорректные оценки реранкера")
+                for hit, score in zip(hits, reranked, strict=True):
+                    hit["reranker_score"] = round(score, 5)
+                hits.sort(key=lambda hit: -hit["reranker_score"])
+                mode = "hybrid+reranker"
+            except Exception as error:
+                logger.warning("reranker_failed type=%s", type(error).__name__)
+                degradation = "reranker_unavailable"
+            for hit in hits:
+                hit["search_mode"] = mode
+                if degradation:
+                    hit["search_degradation"] = degradation
+        return SearchResult(hits[:limit], mode, generation, degradation)
 
     def _semantic(self, db, state, query, depth):
         if state.signature != self.settings.embedding_signature:

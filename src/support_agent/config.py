@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     search_candidates: int = Field(default=16, ge=10, le=50)
     rrf_k: int = Field(default=60, ge=1, le=100)
     lexical_fallback: bool = False
+    reranker_dir: Path | None = None
+    reranker_batch: int = Field(default=4, ge=1, le=8)
+    reranker_max_tokens: int = Field(default=256, ge=64, le=512)
+    reranker_threads: int = Field(default=4, ge=1, le=8)
     search_limit: int = Field(default=4, ge=1, le=10)
     min_similarity: float = Field(default=0.25, ge=0, le=1)
     relative_similarity: float = Field(default=0.8, ge=0, le=1)
@@ -44,6 +48,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_profiles(self):
+        if self.reranker_dir is not None and self.search_mode != "hybrid":
+            raise ValueError("Реранкер доступен для SUPPORT_SEARCH_MODE=hybrid")
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("chunk_overlap должен быть меньше chunk_size")
         if "demo" in (self.chat_provider, self.embeddings_provider) and not self.demo_mode:

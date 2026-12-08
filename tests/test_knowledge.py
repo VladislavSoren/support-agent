@@ -243,3 +243,31 @@ def test_rankers_keep_technical_tokens_and_count_unique_ranks():
     scores = reciprocal_rank_fusion(["a", "b", "b"], ["b", "c"], k=10)
     assert list(scores) == ["b", "a", "c"]
     assert scores["b"] == pytest.approx(1 / 11 + 1 / 12)
+
+
+def test_rerank_orders_hybrid_candidates_and_reports_failure(runtime_factory):
+    class Reranker:
+        def score(self, query, passages):
+            assert query == "unknown"
+            assert len(passages) == 2
+            return [0.5, 1.5]
+
+    class BrokenReranker:
+        def score(self, query, passages):
+            raise RuntimeError("error")
+
+    runtime = runtime_factory()
+    runtime.settings.search_mode = "hybrid"
+    (runtime.settings.knowledge_dir / "alternate.md").write_text("unknown в справочнике")
+    runtime.knowledge.ingest()
+    before = runtime.knowledge.retrieve("unknown", limit=2)
+    runtime.knowledge.reranker = Reranker()
+    result = runtime.knowledge.retrieve("unknown", limit=1)
+    assert result.mode == "hybrid+reranker"
+    assert result.hits[0]["source_id"] == before.hits[1]["source_id"]
+    assert result.hits[0]["reranker_score"] == 1.5
+    runtime.knowledge.reranker = BrokenReranker()
+    result = runtime.knowledge.retrieve("unknown", limit=1)
+    assert result.hits[0]["source_id"] == before.hits[0]["source_id"]
+    assert result.mode == "hybrid"
+    assert result.degradation == "reranker_unavailable"
