@@ -289,4 +289,26 @@ def test_retry_plan_retrieves_idempotency_evidence(runtime_factory):
         )
     )
     assert "instructions:retry.md" in result["answer"]["source_ids"]
+    assert "прежний Idempotency-Key и неизменное тело" in result["answer"]["text"]
     assert result["events"][-1]["details"]["covered_topics"] == 2
+
+
+def test_agent_rejects_retry_advice_without_a_cited_rule(runtime_factory):
+    calls = AIMessage(
+        content="",
+        tool_calls=[
+            tool("get_notification_status", {"notification_id": "notification-1"}, "status"),
+            tool("search_knowledge", {"query": "unknown SMS"}, "search"),
+        ],
+    )
+    model = Model([calls, AIMessage(content=""), answer(["instructions:delivery.md"])])
+    runtime = configure(runtime_factory(), model)
+    result = runtime.cases.create(
+        CaseInput(
+            question="Можно ли повторить SMS при неизвестной доставке?",
+            notification_id="notification-1",
+        )
+    )
+    assert result["status"] == "escalated"
+    assert result["events"][-1]["details"]["error_code"] == "retry_rule_not_grounded"
+    assert "Проверяемый ответ" not in result["answer"]["text"]

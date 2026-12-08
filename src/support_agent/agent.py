@@ -1,6 +1,7 @@
 """Ограниченный цикл вызовов модели для разбора обращений."""
 
 import logging
+import re
 from time import monotonic
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -39,6 +40,14 @@ unknown — результат не установлен, причина бер�
 разрешает повтор исходного запроса, назови заголовок Idempotency-Key, его прежнее значение
 и неизменное тело. notification_id используется для чтения статуса, это отдельный идентификатор.
 Укажи идентификаторы всех использованных источников из списка. Не утверждай, что выполнена отправка."""
+
+
+def asks_about_retry(question: str) -> bool:
+    return re.search(r"\b(?:повтор\w*|retry|idempotency-key)\b", question, re.I) is not None
+
+
+def add_retry_terms(query: str) -> str:
+    return "Idempotency-Key повтор исходного запроса неизменное тело " + query[:150]
 
 
 class GroundedAnswer(Answer):
@@ -103,7 +112,7 @@ class AgentRun:
                 self.usage[key] = self.usage.get(key, 0) + value
         return result
 
-    def read_tool(self, name, args):
+    def read_tool(self, name, args, *, prioritize_retry=False):
         if len(self.actions) >= self.settings.max_tool_calls:
             return {"error": "tool_budget"}
         permitted = {"search_knowledge": SearchInput}
@@ -143,8 +152,11 @@ class AgentRun:
                 output = {"notification": notification_context(result)}
             else:
                 with tool_deadline(self.deadline):
+                    query = arguments["query"]
+                    if prioritize_retry and asks_about_retry(self.state["question"]):
+                        query = add_retry_terms(query)
                     result = self.knowledge.retrieve(
-                        arguments["query"],
+                        query,
                         min(arguments["limit"], self.settings.search_limit),
                         actor=self.actor,
                     )
@@ -235,7 +247,7 @@ class AgentRun:
                 break
             exchange = [AIMessage(content="", tool_calls=calls)]
             for call in calls:
-                data = self.read_tool(call["name"], call["args"])
+                data = self.read_tool(call["name"], call["args"], prioritize_retry=True)
                 exchange.append(
                     ToolMessage(
                         content=as_json(data),
@@ -269,10 +281,34 @@ class AgentRun:
                 allowed and not answer.source_ids and not answer.needs_human
             ):
                 raise ValueError("invalid_sources")
-            return self.verify_answer(answer)
+            answer = self.verify_answer(answer)
+            return self.apply_retry_policy(answer, payload["sources"])
         except ValidationError:
             self.valid_json = False
             raise
+
+    def apply_retry_policy(self, answer, sources):
+        if self.notification.get("status") != "unknown" or not asks_about_retry(
+            self.state["question"]
+        ):
+            return answer
+        cited = set(answer.source_ids)
+        rule_found = any(
+            source["source_id"] in cited
+            and "idempotency-key" in source["text"].casefold()
+            and "неизмен" in source["text"].casefold()
+            for source in sources
+        )
+        if not rule_found:
+            raise ValueError("retry_rule_not_grounded")
+        return answer.model_copy(
+            update={
+                "text": "Пока не можем подтвердить доставку. Не инициируйте новую отправку. "
+                "Если регламент разрешает повторить исходный HTTP-запрос, используйте прежний "
+                "Idempotency-Key и неизменное тело запроса. Если результат остаётся неизвестным, "
+                "передайте обращение специалисту.",
+            }
+        )
 
     def diagnostics(self):
         return {}
@@ -293,7 +329,8 @@ class AgentRun:
         except Exception as error:
             self.error = (
                 str(error)
-                if str(error) in {"deadline", "model_budget", "invalid_sources"}
+                if str(error)
+                in {"deadline", "model_budget", "invalid_sources", "retry_rule_not_grounded"}
                 else type(error).__name__
             )
             logger.warning(

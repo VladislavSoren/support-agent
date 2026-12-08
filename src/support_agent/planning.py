@@ -1,12 +1,10 @@
 """Короткий план расследования с проверкой покрытых подзадач."""
 
-import re
-
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing_extensions import Annotated
 
-from support_agent.agent import AgentRun
+from support_agent.agent import AgentRun, add_retry_terms, asks_about_retry
 from support_agent.context import as_json, clip, notification_context
 
 PLAN_PROMPT = """Составь два коротких поисковых запроса по базе знаний поддержки.
@@ -66,10 +64,8 @@ class PlanRun(AgentRun):
         plan = Plan.model_validate_json(message.content)
         self.planned = True
         topics = list(plan.queries)
-        if re.search(r"\b(?:повтор\w*|retry|idempotency-key)\b", self.state["question"], re.I):
-            topics[1] = (
-                "Idempotency-Key повтор исходного запроса неизменное тело " + topics[1][:150]
-            )
+        if asks_about_retry(self.state["question"]):
+            topics[1] = add_retry_terms(topics[1])
         for query in topics:
             prior = set().union(*self.coverage)
             sources = self.search_topic(query)
