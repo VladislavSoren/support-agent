@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from support_agent.access import LOCAL_ACTOR, Actor
 from support_agent.config import Settings
@@ -21,11 +21,36 @@ from support_agent.domain import (
     DraftInput,
     MessageInput,
     NotFound,
+    SourceHit,
 )
 from support_agent.runtime import Runtime
 
 logger = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
+
+
+class ProfileView(BaseModel):
+    demo_mode: bool
+    chat_provider: str
+    chat_model: str
+    embeddings_provider: str
+    embeddings_model: str
+    search_mode: str | None = None
+    investigation_mode: str | None = None
+    reranker_enabled: bool | None = None
+
+
+class CaseView(BaseModel):
+    id: str
+    question: str
+    intent: str
+    notification_id: str | None
+    status: str
+    answer: dict
+    sources: list[SourceHit]
+    notification: dict
+    draft_ids: list[str]
+    events: list[dict]
 
 
 class DraftEdit(DraftInput):
@@ -116,7 +141,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         except Exception:
             return JSONResponse({"status": "not_ready"}, status_code=503)
 
-    @app.get("/api/profile", dependencies=[protected])
+    @app.get("/api/profile", dependencies=[protected], response_model=ProfileView)
     def profile():
         return {
             "demo_mode": settings.demo_mode,
@@ -133,15 +158,19 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     def cases(request: Request, actor: Actor = protected):
         return request.app.state.runtime.cases.list(actor=actor)
 
-    @app.post("/api/cases", status_code=201)
+    @app.post(
+        "/api/cases", status_code=201, response_model=CaseView, response_model_exclude_unset=True
+    )
     def create_case(payload: CaseInput, request: Request, actor: Actor = protected):
         return request.app.state.runtime.cases.create(payload, actor=actor)
 
-    @app.get("/api/cases/{case_id}")
+    @app.get("/api/cases/{case_id}", response_model=CaseView, response_model_exclude_unset=True)
     def get_case(case_id: str, request: Request, actor: Actor = protected):
         return request.app.state.runtime.cases.get(case_id, actor=actor)
 
-    @app.post("/api/cases/{case_id}/messages")
+    @app.post(
+        "/api/cases/{case_id}/messages", response_model=CaseView, response_model_exclude_unset=True
+    )
     def message(case_id: str, payload: MessageInput, request: Request, actor: Actor = protected):
         return request.app.state.runtime.cases.message(case_id, payload, actor=actor)
 

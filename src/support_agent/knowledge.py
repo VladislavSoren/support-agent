@@ -304,7 +304,7 @@ class KnowledgeService:
                     locator=row.locator,
                     text="\n\n".join(chunk.content for chunk in list(fragments.values())[:3]),
                     score=round(scores[source], 5),
-                ).model_dump()
+                ).model_dump(exclude_unset=True)
                 hit["index_generation"] = generation
                 if row.document_hash:
                     hit["document_sha256"] = row.document_hash

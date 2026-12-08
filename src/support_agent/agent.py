@@ -232,7 +232,7 @@ class AgentRun:
         payload = evidence(
             self.state["question"],
             self.notification,
-            list(self.sources.values()),
+            list(self.sources.values())[:10],
             self.budget - estimate(ANSWER_PROMPT) - estimate(schema) - 512,
         )
         try:

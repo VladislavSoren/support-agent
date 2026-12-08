@@ -46,7 +46,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileView"
+                }
               }
             }
           }
@@ -96,7 +98,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CaseView"
+                }
               }
             }
           },
@@ -143,7 +147,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CaseView"
+                }
               }
             }
           },
@@ -195,7 +201,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CaseView"
+                }
               }
             }
           },
@@ -509,6 +517,83 @@
         ],
         "title": "CaseInput"
       },
+      "CaseView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "intent": {
+            "type": "string",
+            "title": "Intent"
+          },
+          "notification_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notification Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "answer": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Answer"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceHit"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "notification": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Notification"
+          },
+          "draft_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Draft Ids"
+          },
+          "events": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "question",
+          "intent",
+          "notification_id",
+          "status",
+          "answer",
+          "sources",
+          "notification",
+          "draft_ids",
+          "events"
+        ],
+        "title": "CaseView"
+      },
       "DecisionInput": {
         "properties": {
           "version": {
@@ -641,6 +726,160 @@
           "text"
         ],
         "title": "MessageInput"
+      },
+      "ProfileView": {
+        "properties": {
+          "demo_mode": {
+            "type": "boolean",
+            "title": "Demo Mode"
+          },
+          "chat_provider": {
+            "type": "string",
+            "title": "Chat Provider"
+          },
+          "chat_model": {
+            "type": "string",
+            "title": "Chat Model"
+          },
+          "embeddings_provider": {
+            "type": "string",
+            "title": "Embeddings Provider"
+          },
+          "embeddings_model": {
+            "type": "string",
+            "title": "Embeddings Model"
+          },
+          "search_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Mode"
+          },
+          "investigation_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investigation Mode"
+          },
+          "reranker_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reranker Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "demo_mode",
+          "chat_provider",
+          "chat_model",
+          "embeddings_provider",
+          "embeddings_model"
+        ],
+        "title": "ProfileView"
+      },
+      "SourceHit": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "locator": {
+            "type": "string",
+            "title": "Locator"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "index_generation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Generation"
+          },
+          "document_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Sha256"
+          },
+          "search_mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Mode"
+          },
+          "search_degradation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Degradation"
+          },
+          "reranker_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reranker Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_id",
+          "title",
+          "locator",
+          "text",
+          "score"
+        ],
+        "title": "SourceHit"
       },
       "ValidationError": {
         "properties": {

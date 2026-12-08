@@ -37,6 +37,11 @@ class SourceHit(BaseModel):
     locator: str
     text: str
     score: float
+    index_generation: str | None = None
+    document_sha256: str | None = None
+    search_mode: str | None = None
+    search_degradation: str | None = None
+    reranker_score: float | None = None
 
 
 class Answer(BaseModel):
