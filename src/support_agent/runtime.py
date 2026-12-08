@@ -9,7 +9,7 @@ from support_agent.config import Settings
 from support_agent.db import make_database
 from support_agent.knowledge import KnowledgeService
 from support_agent.locks import OperationLocks
-from support_agent.models import build_chat, build_embeddings
+from support_agent.models import OllamaAgentModel, build_chat, build_embeddings
 from support_agent.notifications import NotificationClient
 from support_agent.service import CaseService
 from support_agent.tools import build_tools
@@ -17,7 +17,15 @@ from support_agent.workflow import ApprovalWorkflow, InvestigationWorkflow
 
 
 class Runtime:
-    def __init__(self, settings: Settings, *, chat=None, embeddings=None, notifications=None):
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        chat=None,
+        embeddings=None,
+        notifications=None,
+        agent_model=None,
+    ):
         self.settings = settings
         self.engine, self.sessions = make_database(settings.database_url)
         self.stack = ExitStack()
@@ -28,6 +36,7 @@ class Runtime:
             embeddings or build_embeddings(settings),
         )
         self.chat = chat or build_chat(settings)
+        self.agent_model = agent_model or OllamaAgentModel(settings)
         self.notifications = notifications or NotificationClient(
             settings.notification_url,
             settings.notification_token.get_secret_value(),
@@ -55,6 +64,7 @@ class Runtime:
                 self.chat,
                 self.checkpointer,
                 self.knowledge,
+                self.agent_model,
             )
             self.approvals = ApprovalWorkflow(self.actions, self.checkpointer, self.locks)
             self.actions.on_prepare = self.approvals.start

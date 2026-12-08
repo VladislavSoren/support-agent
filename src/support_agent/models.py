@@ -5,6 +5,7 @@ import json
 import re
 from typing import Any
 
+import httpx
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
@@ -14,6 +15,7 @@ from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from openai import OpenAI
 
 from support_agent.config import Settings
+from support_agent.domain import DependencyUnavailable
 
 
 class YandexEmbeddings(Embeddings):
@@ -174,3 +176,34 @@ def build_embeddings(settings: Settings) -> Embeddings:
         timeout=settings.model_timeout,
         max_retries=1,
     )
+
+
+class OllamaAgentModel:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self.verified = False
+
+    def check_tools(self, timeout):
+        if self.verified:
+            return
+        response = httpx.post(
+            self.settings.chat_base_url.rstrip("/") + "/api/show",
+            json={"model": self.settings.chat_model},
+            timeout=min(self.settings.model_timeout, timeout),
+        )
+        response.raise_for_status()
+        if "tools" not in response.json().get("capabilities", ()):
+            raise DependencyUnavailable("Модель Ollama не поддерживает вызовы инструментов")
+        self.verified = True
+
+    def generate(self, messages, timeout, *, tools=None, schema=None):
+        chat = ChatOllama(
+            model=self.settings.chat_model,
+            temperature=0,
+            base_url=self.settings.chat_base_url,
+            client_kwargs={"timeout": min(self.settings.model_timeout, timeout)},
+            reasoning=False,
+            num_ctx=self.settings.context_tokens,
+            num_predict=self.settings.response_tokens,
+        )
+        return chat.invoke(messages, tools=tools or [], format=schema or "", stream=False)

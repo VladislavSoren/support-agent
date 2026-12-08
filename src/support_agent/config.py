@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     embeddings_base_url: str = "http://127.0.0.1:11434"
     embeddings_api_key: SecretStr = SecretStr("")
     model_timeout: float = Field(default=60, gt=0, le=300)
+    investigation_mode: Literal["workflow", "agent"] = "workflow"
+    agent_timeout: float = Field(default=120, gt=0, le=300)
     context_tokens: int = Field(default=8192, ge=4096, le=32768)
     response_tokens: int = Field(default=1200, ge=128, le=2048)
     max_model_calls: int = Field(default=3, ge=1, le=10)
@@ -65,6 +67,11 @@ class Settings(BaseSettings):
             raise ValueError("SUPPORT_MCP_EMPLOYEE_ID отсутствует в настройках сотрудников")
         if self.reranker_dir is not None and self.search_mode != "hybrid":
             raise ValueError("Реранкер доступен для SUPPORT_SEARCH_MODE=hybrid")
+        if self.investigation_mode != "workflow":
+            if self.chat_provider != "ollama" or "cloud" in self.chat_model.casefold():
+                raise ValueError("Агентный режим требует локальную Ollama chat-модель")
+            if self.max_model_calls < 2:
+                raise ValueError("Агенту нужны отдельные вызовы инструментов и ответа")
         if self.response_tokens > self.context_tokens // 2:
             raise ValueError("Резерв ответа должен помещаться в половину контекста")
         if self.chunk_overlap >= self.chunk_size:

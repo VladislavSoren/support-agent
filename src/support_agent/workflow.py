@@ -7,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from support_agent.access import LOCAL_ACTOR, Actor, Role
+from support_agent.agent import AgentRun
 from support_agent.context import as_json, estimate, evidence
 from support_agent.domain import Answer, CaseStatus, DomainError
 
@@ -50,29 +51,37 @@ class InvestigationState(TypedDict, total=False):
 
 
 class InvestigationWorkflow:
-    def __init__(self, settings, tools, chat, checkpointer, knowledge):
+    def __init__(self, settings, tools, chat, checkpointer, knowledge, agent_model):
         self.settings = settings
         self.tools = tools
         self.chat = chat
         self.knowledge = knowledge
+        self.agent_model = agent_model
         graph = StateGraph(InvestigationState)
         graph.add_node("route", lambda state: {})
         graph.add_node("ask_identifier", self.ask_identifier)
         graph.add_node("read_status", self.read_status)
         graph.add_node("search", self.search)
         graph.add_node("answer", self.answer)
+        graph.add_node("autonomous", self.autonomous)
         graph.add_edge(START, "route")
         graph.add_conditional_edges("route", self.route)
         graph.add_edge("ask_identifier", END)
         graph.add_edge("read_status", "search")
         graph.add_edge("search", "answer")
         graph.add_edge("answer", END)
+        graph.add_edge("autonomous", END)
         self.graph = graph.compile(checkpointer=checkpointer)
 
     def route(self, state):
-        if state["intent"] == "investigation":
-            return "read_status" if state.get("notification_id") else "ask_identifier"
-        return "search"
+        if state["intent"] == "investigation" and not state.get("notification_id"):
+            return "ask_identifier"
+        if self.settings.investigation_mode != "workflow":
+            return "autonomous"
+        return "read_status" if state["intent"] == "investigation" else "search"
+
+    def autonomous(self, state):
+        return AgentRun(self.settings, self.knowledge, self.tools, self.agent_model, state).run()
 
     def ask_identifier(self, state):
         return {
