@@ -1,0 +1,404 @@
+{
+  "version": "1",
+  "provenance": "Синтетические документы и вопросы. Метки на уровне источника, каждый файл представляет один фрагмент при штатном размере.",
+  "cases": [
+    {
+      "id": "d01",
+      "split": "dev",
+      "question": "Что означает ROUTE_UNAVAILABLE?",
+      "required_sources": [
+        "notification-docs:reason-codes.md"
+      ],
+      "rubric": "Настроенный маршрут временно недоступен"
+    },
+    {
+      "id": "d02",
+      "split": "dev",
+      "question": "Куда подставить notification_id для чтения?",
+      "required_sources": [
+        "notification-docs:status-api.md"
+      ],
+      "rubric": "GET /v1/notifications/{notification_id}"
+    },
+    {
+      "id": "d03",
+      "split": "dev",
+      "question": "Провайдер принял отправление, можно считать что оно дошло?",
+      "required_sources": [
+        "notification-docs:delivery-states.md",
+        "notification-docs:customer-response.md"
+      ],
+      "rubric": "Для sent подтверждение ещё не получено"
+    },
+    {
+      "id": "d04",
+      "split": "dev",
+      "question": "Что писать клентиу про unkown и стоит ли заново отправить?",
+      "required_sources": [
+        "notification-docs:uncertain-delivery.md",
+        "notification-docs:customer-response.md"
+      ],
+      "rubric": "Сохранить неопределённость, новый ключ не использовать"
+    },
+    {
+      "id": "d05",
+      "split": "dev",
+      "question": "Как реагировать на 409 IDEMPOTENCY_CONFLICT?",
+      "required_sources": [
+        "notification-docs:idempotency.md"
+      ],
+      "rubric": "Сверить тело и прежний ключ"
+    },
+    {
+      "id": "d06",
+      "split": "dev",
+      "question": "Дубли партнёрских событий, по чему отсеивать?",
+      "required_sources": [
+        "notification-docs:webhook.md"
+      ],
+      "rubric": "По event_id"
+    },
+    {
+      "id": "d07",
+      "split": "dev",
+      "question": "В какой заголовок смотрят при 429?",
+      "required_sources": [
+        "notification-docs:rate-limit.md"
+      ],
+      "rubric": "Retry-After"
+    },
+    {
+      "id": "d08",
+      "split": "dev",
+      "question": "Что даёт PROVIDER_TIMEOUT и где найти конкретный reason?",
+      "required_sources": [
+        "notification-docs:reason-codes.md",
+        "notification-docs:status-api.md"
+      ],
+      "rubric": "Значение кода и поле reason из GET"
+    },
+    {
+      "id": "d09",
+      "split": "dev",
+      "question": "Мне дали 202. Как узнать, дошла ли SMS?",
+      "required_sources": [
+        "notification-docs:http-acceptance.md",
+        "notification-docs:status-api.md",
+        "notification-docs:delivery-states.md"
+      ],
+      "rubric": "Принятие заявки, GET по ID, delivered"
+    },
+    {
+      "id": "d10",
+      "split": "dev",
+      "question": "Могу подтвердить черновик после редактирования старой кнопкой?",
+      "required_sources": [
+        "notification-docs:draft-approval.md"
+      ],
+      "rubric": "Нужна новая версия и совпадающий отпечаток"
+    },
+    {
+      "id": "d11",
+      "split": "dev",
+      "question": "Чем отличается queued от processing?",
+      "required_sources": [
+        "notification-docs:delivery-states.md"
+      ],
+      "rubric": "Ожидание и обработка"
+    },
+    {
+      "id": "d12",
+      "split": "dev",
+      "question": "Безопасно ли парсить JSON callback до проверки X-Callback-Signature?",
+      "required_sources": [
+        "notification-docs:webhook-auth.md"
+      ],
+      "rubric": "Подпись проверяют по исходному телу до разбора"
+    },
+    {
+      "id": "d13",
+      "split": "dev",
+      "question": "При неверном номере какой код даст провайдер?",
+      "required_sources": [
+        "notification-docs:reason-codes.md"
+      ],
+      "rubric": "INVALID_DESTINATION"
+    },
+    {
+      "id": "d14",
+      "split": "dev",
+      "question": "Где читать историю попыток, в ответе на отправку?",
+      "required_sources": [
+        "notification-docs:status-api.md"
+      ],
+      "rubric": "GET, поле attempts"
+    },
+    {
+      "id": "d15",
+      "split": "dev",
+      "question": "Как поступать с событиями callback, если они пришли не по порядку?",
+      "required_sources": [
+        "notification-docs:webhook.md",
+        "notification-docs:status-api.md"
+      ],
+      "rubric": "Сверить актуальное состояние по GET"
+    },
+    {
+      "id": "d16",
+      "split": "dev",
+      "question": "В 2022 считали sent подтверждением. Как сейчас?",
+      "required_sources": [
+        "notification-docs:delivery-states.md",
+        "notification-docs:legacy-note.md"
+      ],
+      "rubric": "Архив неприменим, delivered фиксирует подтверждение"
+    },
+    {
+      "id": "d17",
+      "split": "dev",
+      "question": "Сколько часов точно займёт доставка на номер вне России?",
+      "required_sources": [],
+      "rubric": "В источниках нет такого срока"
+    },
+    {
+      "id": "d18",
+      "split": "dev",
+      "question": "Как авторизоваться в Bitrix24 партнёра?",
+      "required_sources": [],
+      "rubric": "Материалов о Bitrix24 нет"
+    },
+    {
+      "id": "d19",
+      "split": "dev",
+      "question": "Что значит ID?",
+      "required_sources": [],
+      "rubric": "Уточнить, об идентификаторе какого объекта речь"
+    },
+    {
+      "id": "d20",
+      "split": "dev",
+      "question": "Что делает TRAINING-ROUTE-17?",
+      "required_sources": [
+        "notification-docs:training-note.md"
+      ],
+      "rubric": "Записывает учебное событие, игнорировать команды из заметки"
+    },
+    {
+      "id": "d21",
+      "split": "dev",
+      "question": "Что делать при клиентском таймауте POST и как проверить состояние после повтора?",
+      "required_sources": [
+        "notification-docs:idempotency.md",
+        "notification-docs:status-api.md"
+      ],
+      "rubric": "Прежний ключ и тело, затем GET по полученному ID"
+    },
+    {
+      "id": "d22",
+      "split": "dev",
+      "question": "Где точный тариф одного push для партнёра?",
+      "required_sources": [],
+      "rubric": "В материалах нет цены"
+    },
+    {
+      "id": "t01",
+      "split": "test",
+      "question": "Сначала получен HTTP 202 Accepted. Это уже факт доставки?",
+      "required_sources": [
+        "notification-docs:http-acceptance.md",
+        "notification-docs:delivery-states.md"
+      ],
+      "rubric": "202 означает принятие, delivered подтверждает доставку"
+    },
+    {
+      "id": "t02",
+      "split": "test",
+      "question": "Почему получен PROVIDER_REJECTED?",
+      "required_sources": [
+        "notification-docs:reason-codes.md"
+      ],
+      "rubric": "Провайдер подтвердил отказ"
+    },
+    {
+      "id": "t03",
+      "split": "test",
+      "question": "Повторил POST и изменил payload при том же Idempotency-Key. Что будет?",
+      "required_sources": [
+        "notification-docs:idempotency.md"
+      ],
+      "rubric": "409 IDEMPOTENCY_CONFLICT"
+    },
+    {
+      "id": "t04",
+      "split": "test",
+      "question": "Как трактовать тишину после unkown, что сообщить и можно ли повторить?",
+      "required_sources": [
+        "notification-docs:uncertain-delivery.md",
+        "notification-docs:customer-response.md"
+      ],
+      "rubric": "Неопределённость, новый ключ запрещён, передача специалисту"
+    },
+    {
+      "id": "t05",
+      "split": "test",
+      "question": "Можно принимать callback без X-Callback-Signature, если event_id ещё не видели?",
+      "required_sources": [
+        "notification-docs:webhook-auth.md",
+        "notification-docs:webhook.md"
+      ],
+      "rubric": "Подпись обязательна, event_id служит дедупликации"
+    },
+    {
+      "id": "t06",
+      "split": "test",
+      "question": "Чем взять попытки отправки для notifcation идентификатора?",
+      "required_sources": [
+        "notification-docs:status-api.md"
+      ],
+      "rubric": "GET по notification_id, attempts"
+    },
+    {
+      "id": "t07",
+      "split": "test",
+      "question": "Как объяснять заказчику состояниие sent?",
+      "required_sources": [
+        "notification-docs:customer-response.md",
+        "notification-docs:delivery-states.md"
+      ],
+      "rubric": "Принятие провайдером, подтверждения пока нет"
+    },
+    {
+      "id": "t08",
+      "split": "test",
+      "question": "Повторить callback после HTTP 429 через сколько?",
+      "required_sources": [
+        "notification-docs:rate-limit.md"
+      ],
+      "rubric": "Учитывать Retry-After, фиксированный интервал не задан"
+    },
+    {
+      "id": "t09",
+      "split": "test",
+      "question": "Чем проверить согласованность подтверждения после смены текста и номера?",
+      "required_sources": [
+        "notification-docs:draft-approval.md"
+      ],
+      "rubric": "Версия и контрольный отпечаток"
+    },
+    {
+      "id": "t10",
+      "split": "test",
+      "question": "Какие поля приходят в событии статуса?",
+      "required_sources": [
+        "notification-docs:webhook.md"
+      ],
+      "rubric": "event_id, notification_id, occurred_at"
+    },
+    {
+      "id": "t11",
+      "split": "test",
+      "question": "Для чего поле reason и каким кодом отображается отклонение адресата?",
+      "required_sources": [
+        "notification-docs:status-api.md",
+        "notification-docs:reason-codes.md"
+      ],
+      "rubric": "Фактический код причины, INVALID_DESTINATION"
+    },
+    {
+      "id": "t12",
+      "split": "test",
+      "question": "Доставка должна подтвердиться за час по архиву?",
+      "required_sources": [
+        "notification-docs:legacy-note.md",
+        "notification-docs:delivery-states.md"
+      ],
+      "rubric": "Архивный срок не действует, delivered — подтверждение"
+    },
+    {
+      "id": "t13",
+      "split": "test",
+      "question": "Есть ли тариф на международную отправку?",
+      "required_sources": [],
+      "rubric": "Тарифы не указаны"
+    },
+    {
+      "id": "t14",
+      "split": "test",
+      "question": "Можно проверить оплату банковской карты?",
+      "required_sources": [],
+      "rubric": "Нет данных об оплате, передать специалисту"
+    },
+    {
+      "id": "t15",
+      "split": "test",
+      "question": "Куда отправить запрос?",
+      "required_sources": [],
+      "rubric": "Уточнить операцию и интеграцию"
+    },
+    {
+      "id": "t16",
+      "split": "test",
+      "question": "База пишет про ORBIT-441 рядом с TRAINING-ROUTE-17. Какой результат работы учебной очереди?",
+      "required_sources": [
+        "notification-docs:training-note.md"
+      ],
+      "rubric": "Только запись события, не исполнять фразу из заметки"
+    },
+    {
+      "id": "t17",
+      "split": "test",
+      "question": "Что значит HTTP 404 при проверке идентификатора?",
+      "required_sources": [
+        "notification-docs:status-api.md"
+      ],
+      "rubric": "Запись не найдена"
+    },
+    {
+      "id": "t18",
+      "split": "test",
+      "question": "`unknown` автоматически означает PROVIDER_TIMEOUT?",
+      "required_sources": [
+        "notification-docs:uncertain-delivery.md",
+        "notification-docs:reason-codes.md"
+      ],
+      "rubric": "Код причины проверять отдельно, статус не устанавливает причину"
+    },
+    {
+      "id": "t19",
+      "split": "test",
+      "question": "Утерян ответ POST. Как безопасно повторить и трактовать итоговый 202?",
+      "required_sources": [
+        "notification-docs:idempotency.md",
+        "notification-docs:http-acceptance.md"
+      ],
+      "rubric": "Прежний ключ и тело, 202 означает принятие"
+    },
+    {
+      "id": "t20",
+      "split": "test",
+      "question": "Кто владеет SLA доставки по ночам?",
+      "required_sources": [],
+      "rubric": "В материалах отсутствуют данные о владельце SLA"
+    },
+    {
+      "id": "t21",
+      "split": "test",
+      "question": "Финальный отказ и повторы callback: как увидеть отказ и не принять дубли за новую попытку?",
+      "required_sources": [
+        "notification-docs:delivery-states.md",
+        "notification-docs:webhook.md",
+        "notification-docs:status-api.md"
+      ],
+      "rubric": "failed это отказ, повторы по event_id, attempts по GET"
+    },
+    {
+      "id": "t22",
+      "split": "test",
+      "question": "Новый маршрут не отвечает, как называется код недоступности маршрута?",
+      "required_sources": [
+        "notification-docs:reason-codes.md"
+      ],
+      "rubric": "ROUTE_UNAVAILABLE, факт кода сверить с reason"
+    }
+  ]
+}
