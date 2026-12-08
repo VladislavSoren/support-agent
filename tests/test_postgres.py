@@ -107,13 +107,16 @@ def test_postgres_index_survives_restart(pg_settings, runtime_factory):
     assert second.knowledge.search("Статус unknown доставка SMS")
 
 
+@pytest.mark.parametrize("mode", ["vector", "hybrid"])
 def test_postgres_search_uses_consistent_generation_during_reindex(
     pg_settings,
     runtime_factory,
     monkeypatch,
+    mode,
 ):
+    pg_settings.search_mode = mode
     runtime = runtime_factory(settings=pg_settings)
-    runtime.knowledge.ingest()
+    generation = runtime.knowledge.ingest()["generation"]
     read_started = threading.Event()
     write_finished = threading.Event()
     original_query = runtime.knowledge.embeddings.embed_query
@@ -133,6 +136,12 @@ def test_postgres_search_uses_consistent_generation_during_reindex(
             "embed_documents",
             lambda documents: [[1.0] * 128 for _ in documents],
         )
-        runtime.knowledge.ingest()
+        original = pg_settings.knowledge_dir / "delivery.md"
+        original.unlink()
+        (pg_settings.knowledge_dir / "new.md").write_text("Статус unknown доставки")
+        new_generation = runtime.knowledge.ingest()["generation"]
         write_finished.set()
-        assert pending.result(timeout=10)[0]["source_id"] == "instructions:delivery.md"
+        hit = pending.result(timeout=10)[0]
+        assert hit["source_id"] == "instructions:delivery.md"
+        assert hit["index_generation"] == generation
+        assert new_generation != generation

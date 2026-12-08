@@ -118,3 +118,55 @@ async def test_real_mcp_discovery_search_and_preparation(runtime_factory, notifi
                 },
             )
             assert unavailable.isError
+
+
+async def test_mcp_stdio_filters_specialist_sources_and_cases(runtime_factory):
+    from support_agent.access import Actor
+
+    runtime = runtime_factory()
+    runtime.settings.sources_config.write_text(
+        "sources:\n  - kind: files\n    name: instructions\n    access_role: specialist\n"
+    )
+    runtime.knowledge.ingest()
+    case = runtime.cases.create(
+        CaseInput(question="Найди инструкцию по SMS", intent="documentation"),
+        actor=Actor("specialist-a", "specialist"),
+    )
+    assert case["sources"]
+    env = {
+        **os.environ,
+        "SUPPORT_DATABASE_URL": runtime.settings.database_url,
+        "SUPPORT_CHECKPOINT_PATH": str(runtime.settings.checkpoint_path),
+        "SUPPORT_SOURCES_CONFIG": str(runtime.settings.sources_config),
+        "SUPPORT_KNOWLEDGE_DIR": str(runtime.settings.knowledge_dir),
+        "SUPPORT_CHAT_PROVIDER": "demo",
+        "SUPPORT_EMBEDDINGS_PROVIDER": "demo",
+        "SUPPORT_EMBEDDINGS_BASE_URL": "demo://test",
+        "SUPPORT_DEMO_MODE": "true",
+        "SUPPORT_SEARCH_MODE": "bm25",
+        "SUPPORT_EMPLOYEES": "[]",
+        "SUPPORT_MCP_EMPLOYEE_ID": "local-operator",
+    }
+    server = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "support_agent.mcp_server"],
+        env=env,
+    )
+    async with stdio_client(server) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            discovered = await session.list_tools()
+            assert {tool.name for tool in discovered.tools} == {
+                "search_knowledge",
+                "get_notification_status",
+                "prepare_notification",
+            }
+            search = await session.call_tool("search_knowledge", {"query": "unknown SMS"})
+            assert not search.isError
+            assert result_data(search) == []
+            draft = await session.call_tool(
+                "prepare_notification",
+                {"case_id": case["id"], "phone": "+79990000000", "text": "Ответ клиента"},
+            )
+            assert draft.isError
+            assert "Обращение не найдено" in str(draft.content)
