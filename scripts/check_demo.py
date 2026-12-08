@@ -16,6 +16,11 @@ async def prepare_via_mcp(case_id, notification_id):
         command="bash",
         args=[str(Path("scripts/run_demo_mcp.sh").resolve())],
         env={
+            **{
+                key: os.environ[key]
+                for key in ("COMPOSE_PROJECT_NAME", "DEMO_ENV_FILE")
+                if key in os.environ
+            },
             "NOTIFICATION_REPOSITORY": os.getenv(
                 "NOTIFICATION_REPOSITORY",
                 "../notification-service",
@@ -73,10 +78,23 @@ def main():
         draft = asyncio.run(prepare_via_mcp(case_id, case["notification_id"]))
         assert draft["status"] == "pending" and not draft["result"]
         path = "/api/drafts/" + draft["id"] + "/decision"
-        first = api.post(path, json={"version": 1, "approved": True})
+        revised = api.patch(
+            "/api/drafts/" + draft["id"],
+            json={
+                "version": 1,
+                "phone": draft["payload"]["phone"],
+                "text": "Проверенный ответ по обращению",
+                "strategy": draft["payload"]["strategy"],
+            },
+        )
+        revised.raise_for_status()
+        version = revised.json()["version"]
+        assert version == 2
+        assert api.post(path, json={"version": 1, "approved": True}).status_code == 409
+        first = api.post(path, json={"version": version, "approved": True})
         first.raise_for_status()
         first = first.json()
-        second = api.post(path, json={"version": 1, "approved": True})
+        second = api.post(path, json={"version": version, "approved": True})
         second.raise_for_status()
         assert first["result"]["notification_id"] == second.json()["result"]["notification_id"]
         deadline = time.monotonic() + 30
@@ -95,6 +113,7 @@ def main():
                     "result": "passed",
                     "source_count": len(case["sources"]),
                     "same_operation_after_repeated_confirmation": True,
+                    "stale_draft_confirmation_rejected": True,
                     "dispatcher_status": "sent",
                     "transport": "local-simulator",
                     "mcp_to_http_approval": True,

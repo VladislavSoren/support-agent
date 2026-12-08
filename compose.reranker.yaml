@@ -1,0 +1,11 @@
+services:
+  app:
+    image: ${SUPPORT_RERANKER_IMAGE:-support-agent:reranker-local}
+    build:
+      args:
+        SUPPORT_INSTALL_RERANKER: "1"
+    environment:
+      SUPPORT_SEARCH_MODE: hybrid
+      SUPPORT_RERANKER_DIR: /reranker
+    volumes:
+      - ${SUPPORT_RERANKER_HOST_DIR:?Set SUPPORT_RERANKER_HOST_DIR}:/reranker:ro

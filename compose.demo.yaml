@@ -1,7 +1,7 @@
 x-dispatcher: &dispatcher
   build:
     context: ${NOTIFICATION_REPOSITORY:-../notification-service}/services/dispatcher
-  image: support-demo-dispatcher:local
+  image: ${SUPPORT_DISPATCHER_IMAGE:-support-demo-dispatcher:local}
   environment:
     DISPATCHER_DATABASE_URL: postgresql+psycopg://dispatcher:local-dispatcher-password@dispatcher-db:5432/dispatcher
     DISPATCHER_API_TOKEN: local-demo-dispatcher
@@ -29,8 +29,8 @@ services:
         condition: service_completed_successfully
   ingest:
     build: .
-    image: support-agent:local
-    env_file: .env.demo.example
+    image: ${SUPPORT_IMAGE:-support-agent:local}
+    env_file: ${SUPPORT_ENV_FILE:-.env.demo.example}
     environment:
       SUPPORT_DATABASE_URL: postgresql+psycopg://support:${SUPPORT_POSTGRES_PASSWORD:-local-support-password}@support-db:5432/support
       SUPPORT_KNOWLEDGE_DIR: /knowledge
@@ -99,7 +99,7 @@ services:
       demo-sms:
         condition: service_started
   demo-sms:
-    image: support-agent:local
+    image: ${SUPPORT_IMAGE:-support-agent:local}
     build: .
     command: ["uvicorn", "support_agent.demo_provider:app", "--host", "0.0.0.0", "--port", "8000"]
 

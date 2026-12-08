@@ -2,11 +2,16 @@ UV ?= uv
 PYTHON ?= python3
 NOTIFICATION_REPOSITORY ?= ../notification-service
 export NOTIFICATION_REPOSITORY
+DEMO_ENV_FILE ?= .env.demo.example
+BENCH_ARGS ?=
+BENCH_DIR ?= reports
+BENCH_NAME ?= evaluation
+export DEMO_ENV_FILE
 COMPOSE = docker compose -f compose.yaml
-DEMO = SUPPORT_ENV_FILE=.env.demo.example docker compose --env-file .env.demo.example -f compose.yaml -f compose.demo.yaml
+DEMO = SUPPORT_ENV_FILE="$(DEMO_ENV_FILE)" docker compose --env-file "$(DEMO_ENV_FILE)" -f compose.yaml -f compose.demo.yaml
 .DEFAULT_GOAL := help
 
-.PHONY: help install check test test-postgres migrate ingest run mcp up down logs demo demo-check demo-down models contracts
+.PHONY: help install check test test-postgres migrate ingest run mcp up down logs demo demo-check demo-down models contracts bench-dev bench-test up-reranker
 help:
 	@echo "install        - установить зафиксированные зависимости"
 	@echo "check          - форматирование, анализ и тесты без внешних API"
@@ -18,6 +23,8 @@ help:
 	@echo "demo-check     - сквозная проверка подтверждения и доставки в стенде"
 	@echo "demo-down      - остановить демонстрационный стенд с сохранением данных"
 	@echo "models         - явно проверить настроенные реальные модели"
+	@echo "bench-dev/test - оценить выбранный профиль на синтетическом корпусе"
+	@echo "up-reranker    - запустить Compose с локальным CPU-реранкером"
 
 install:
 	$(UV) sync --frozen
@@ -40,10 +47,14 @@ mcp:
 	$(UV) run --frozen support-agent-mcp
 models:
 	$(UV) run --frozen support-agent check-models
+bench-dev bench-test:
+	$(UV) run --frozen $(PYTHON) scripts/benchmark.py --split $(@:bench-%=%) --output "$(BENCH_DIR)/$(BENCH_NAME)-$(@:bench-%=%).json" $(BENCH_ARGS)
 contracts:
 	$(UV) run --frozen $(PYTHON) scripts/export_contract.py
 up:
 	$(COMPOSE) up --build -d --wait
+up-reranker:
+	$(COMPOSE) -f compose.reranker.yaml up --build -d --wait
 down:
 	$(COMPOSE) down
 logs:

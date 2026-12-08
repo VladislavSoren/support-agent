@@ -1,7 +1,7 @@
 name: support-agent
 x-support: &support
   build: .
-  image: support-agent:local
+  image: ${SUPPORT_IMAGE:-support-agent:local}
   env_file: ${SUPPORT_ENV_FILE:-.env}
   environment: &support-env
     SUPPORT_DATABASE_URL: postgresql+psycopg://support:${SUPPORT_POSTGRES_PASSWORD:-local-support-password}@support-db:5432/support
@@ -48,8 +48,12 @@ services:
   ollama:
     image: ollama/ollama:latest
     profiles: ["local-models"]
+    environment:
+      OLLAMA_NO_CLOUD: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
     ports:
-      - "127.0.0.1:11434:11434"
+      - "127.0.0.1:${SUPPORT_OLLAMA_PORT:-11434}:11434"
     volumes:
       - ollama-models:/root/.ollama
 
