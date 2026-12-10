@@ -116,6 +116,8 @@ def test_observation_changes_next_decision_and_arguments(
 
 def test_empty_search_rephrased_and_no_extra_calls(runtime_factory):
     runtime = runtime_factory()
+    document = runtime.settings.knowledge_dir / "delivery.md"
+    document.write_text("Справочная строка по общей процедуре.\n" * 20 + document.read_text())
     model = setup(
         runtime,
         [
@@ -131,6 +133,8 @@ def test_empty_search_rephrased_and_no_extra_calls(runtime_factory):
     assert case["status"] == "answered"
     assert payload(model, 2)["observation"]["outcome"] == "empty_search"
     assert payload(model, 4)["observation"]["outcome"] == "sources_found"
+    assert "Статус unknown" in payload(model, 4)["sources"][0]["text"]
+    assert "Статус unknown" in payload(model, 5)["sources"][0]["text"]
     assert details(case)["valid_assessments"] == 3
     assert details(case)["tool_calls"] == 2
 

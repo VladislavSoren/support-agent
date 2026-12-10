@@ -1,11 +1,12 @@
 """Structured decisions and observations over the shared read-only tool executor."""
 
+import re
 from typing import Annotated, Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from support_agent.agent import ANSWER_PROMPT, AgentRun, GroundedAnswer
+from support_agent.agent import ANSWER_PROMPT, AgentRun, GroundedAnswer, asks_about_retry
 from support_agent.context import as_json, clip, estimate, message_cost, notification_context
 from support_agent.domain import Answer, CaseStatus
 from support_agent.models import STATUS_EXPLANATIONS
@@ -18,6 +19,8 @@ For search_knowledge write 2–5 search terms from the question and observed fac
 Example: «инструкция queued SMS». Never put a tool name in query. If the previous search found
 nothing, change the keywords or shorten the phrase. For other steps use query="".
 For answer cite a relevant document and dispatcher_status when present. Use only real IDs.
+When the question asks about the meaning of a status, a matching definition supports answer,
+including for unknown. Do not search again just to make an unknown delivery result definitive.
 Use clarify for missing employee input, escalate if available evidence cannot answer.
 Use short phrases in missing_information and summary."""
 STATUS_STEP_PROMPT = (
@@ -35,6 +38,7 @@ REACT_ANSWER_PROMPT = (
 В observed_status скопируй точное значение notification.status, либо null при отсутствии API.
 В text опиши только подтверждённые шаги для сотрудника. Состояние доставки сервер добавит сам.
 При unknown не трактуй результат как доставку, отказ или основание для новой отправки.
+Если вопрос о значении статуса и найденный источник его объясняет, ответь с needs_human=false.
 """
 )
 
@@ -82,6 +86,22 @@ class ReactRun(AgentRun):
             return [READ] if not self.actions else []
         return [tool["function"]["name"] for tool in self.select_tools()]
 
+    def excerpt(self, source_id):
+        text = self.sources[source_id]["text"]
+        status = self.notification.get("status")
+        question = self.state["question"].casefold()
+        terms = ["idempotency-key"] if asks_about_retry(question) else []
+        if status in STATUS_EXPLANATIONS:
+            terms.append(status)
+        else:
+            terms.extend(key for key in STATUS_EXPLANATIONS if re.search(rf"\b{key}\b", question))
+        for term in terms:
+            match = re.search(r"\b" + re.escape(term) + r"\b", text, re.I)
+            if match:
+                start = text.rfind("\n", 0, match.start()) + 1
+                return clip(text[max(start, match.start() - 90) :], 850)
+        return clip(text, 850)
+
     def assess(self, tools):
         schema = Assessment.model_json_schema()
         status = notification_context(self.notification)
@@ -96,10 +116,7 @@ class ReactRun(AgentRun):
             "notification": status,
             "previous_decision": self.previous,
             "observation": self.observation,
-            "sources": [
-                {"evidence_id": item, "text": clip(self.sources[item]["text"], 550)}
-                for item in source_ids
-            ],
+            "sources": [{"evidence_id": item, "text": self.excerpt(item)} for item in source_ids],
         }
         if status:
             payload["notification"]["evidence_id"] = STATUS_EVIDENCE
@@ -134,6 +151,11 @@ class ReactRun(AgentRun):
             setattr(
                 decision, field, clip(self.data_policy.text(getattr(decision, field).strip()), size)
             )
+        if decision.next_step == SEARCH:
+            decision.query = " ".join(decision.query.split())
+            observed = self.notification.get("status")
+            if observed in STATUS_EXPLANATIONS and observed not in decision.query.casefold():
+                decision.query = clip(f"{observed} {decision.query}", 320)
         return decision
 
     @staticmethod
@@ -175,6 +197,8 @@ class ReactRun(AgentRun):
             return
         call = result.tool_calls[0]
         args = call["args"]
+        if name == SEARCH:
+            args = {"limit": expected["limit"], **args}
         if call["name"] != name or (name == SEARCH and args != expected):
             self.reject_action(name, "decision_mismatch")
             return
@@ -240,7 +264,13 @@ class ReactRun(AgentRun):
                 if not self.citations or not valid_status:
                     self.error = "insufficient_evidence"
                     break
-                return self.finalize(self.citations)
+                return self.finalize(
+                    [
+                        {"source_id": key, "text": self.excerpt(key)}
+                        for key in self.sources
+                        if key in self.citations
+                    ]
+                )
             elif decision.next_step not in tools:
                 self.error = "step_budget" if not tools else "action_not_available"
             else:

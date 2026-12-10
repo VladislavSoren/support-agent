@@ -143,6 +143,7 @@ def main():
     parser.add_argument("--cases", nargs="+", help="Run a subset by ID")
     parser.add_argument("--mode", choices=PROFILES, action="append")
     args = parser.parse_args()
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     data = json.loads(DATASET.read_text())
     scenarios = [row for row in data["cases"] if not args.cases or row["id"] in args.cases]
     if not scenarios or (args.cases and set(args.cases) - {row["id"] for row in scenarios}):
@@ -193,7 +194,7 @@ def main():
                         flush=True,
                     )
     result = {
-        "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        "commit": commit,
         "dataset_version": data["version"],
         "dataset_sha256": hashlib.sha256(DATASET.read_bytes()).hexdigest(),
         "models": manifest,
