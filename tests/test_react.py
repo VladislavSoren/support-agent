@@ -129,7 +129,9 @@ def test_empty_search_rephrased_and_no_extra_calls(runtime_factory):
             final(),
         ],
     )
-    case = runtime.cases.create(CaseInput(question="Что значит unknown?", intent="documentation"))
+    case = runtime.cases.create(
+        CaseInput(question="Что значит unknown для SMS?", intent="documentation")
+    )
     assert case["status"] == "answered"
     assert payload(model, 2)["observation"]["outcome"] == "empty_search"
     assert payload(model, 4)["observation"]["outcome"] == "sources_found"
@@ -158,12 +160,32 @@ def test_clarification_and_profile_http(runtime_factory):
         assert details(second.json())["model_calls"] == 1
 
 
+def test_duplicate_is_blocked_and_model_can_finish_from_available_sources(runtime_factory):
+    runtime = runtime_factory()
+    model = setup(
+        runtime,
+        [
+            assess(SEARCH, query="unknown SMS"),
+            search("unknown SMS"),
+            assess(SEARCH, query="unknown SMS"),
+            search("unknown SMS"),
+            assess("answer", ids=[SOURCE]),
+            final(),
+        ],
+    )
+    case = runtime.cases.create(CaseInput(question="Что значит unknown?", intent="documentation"))
+    assert case["status"] == "answered"
+    assert payload(model, 4)["available_tools"] == []
+    assert payload(model, 4)["observation"]["outcome"] == "duplicate_call"
+    assert details(case)["actions"][1]["status"] == "rejected"
+
+
 @pytest.mark.parametrize(
     "script,error",
     [
         ([AIMessage(content='{"next_step":"answer","extra":true}')], "invalid_assessment"),
         ([assess(SEARCH, ids=[SOURCE], query="unknown SMS")], "invalid_assessment"),
-        ([assess("answer")], "insufficient_evidence"),
+        ([assess("answer")], "answer_evidence_missing"),
         ([assess(SEARCH, query="unknown SMS"), search("different query")], "decision_mismatch"),
         (
             [
@@ -223,7 +245,9 @@ def test_progress_and_model_budget(runtime_factory, queries, requested_limit, er
     runtime = runtime_factory()
     model = setup(runtime, script)
     runtime.settings.max_model_calls = requested_limit
-    case = runtime.cases.create(CaseInput(question="Что значит unknown?", intent="documentation"))
+    case = runtime.cases.create(
+        CaseInput(question="Где описан код TRAINING-123?", intent="documentation")
+    )
     assert case["status"] == "escalated"
     assert details(case)["error_code"] == error
     if requested_limit == 4:
