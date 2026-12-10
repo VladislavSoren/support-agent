@@ -203,3 +203,16 @@ def test_revoked_actor_cannot_execute_saved_approval(prepared):
     with pytest.raises(NotFound):
         runtime.actions.execute(draft["id"])
     assert not sent
+
+
+def test_unknown_send_cannot_be_replaced_by_identical_draft(runtime_factory):
+    def timeout(request):
+        raise httpx.ReadTimeout("synthetic timeout")
+
+    runtime = runtime_factory(transport=httpx.MockTransport(timeout))
+    case = runtime.cases.create(CaseInput(question="Подготовить ответ клиенту"))
+    draft = runtime.actions.prepare(case["id"], "+79991234567", "Точный текст")
+    runtime.actions.decide(draft["id"], 1, True)
+    assert runtime.actions.execute(draft["id"])["status"] == "unknown"
+    with pytest.raises(Conflict, match="исходным черновиком"):
+        runtime.actions.prepare(case["id"], "+79991234567", "Точный текст")

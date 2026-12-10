@@ -58,6 +58,21 @@ class ActionService:
             with self.sessions.begin() as db:
                 case = self.access.require_case(db, db.get(Case, case_id), actor)
                 area = self._recipient_area(db, case, payload["phone"], actor)
+                payload_fingerprint = fingerprint(payload)
+                outstanding = db.scalar(
+                    select(Draft.id)
+                    .where(
+                        Draft.case_id == case_id,
+                        Draft.fingerprint == payload_fingerprint,
+                        Draft.status.in_(("approved", "unknown")),
+                    )
+                    .limit(1)
+                )
+                if outstanding:
+                    raise Conflict(
+                        "У этого сообщения уже есть подтверждение или неизвестный результат. "
+                        "Продолжите работу с исходным черновиком"
+                    )
                 # New drafts supersede pending proposals, never submitted operations.
                 for old in db.scalars(
                     select(Draft)
@@ -73,7 +88,7 @@ class ActionService:
                     id=draft_id,
                     case_id=case_id,
                     payload=payload,
-                    fingerprint=fingerprint(payload),
+                    fingerprint=payload_fingerprint,
                     request_key=f"support-{draft_id}",
                     recipient_area=area,
                 )
