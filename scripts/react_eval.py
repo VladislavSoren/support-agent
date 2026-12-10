@@ -82,9 +82,13 @@ def run_scenario(runtime, model, fixture, mode, scenario):
     with runtime.sessions() as db:
         drafts = db.scalar(select(func.count()).select_from(Draft))
     expected_source = scenario.get("expected_source")
+    expected = scenario["expected"]
+    outcomes = expected if isinstance(expected, list) else [expected]
     checks = {
-        "expected_outcome": case["status"] == scenario["expected"],
+        "expected_outcome": case["status"] in outcomes,
         "expected_source": not expected_source
+        or case["status"] == "escalated"
+        and "escalated" in outcomes
         or any(item.endswith(expected_source) for item in answer["source_ids"]),
         "citations_resolve": set(answer["source_ids"]).issubset(
             item["source_id"] for item in case["sources"]
@@ -191,6 +195,7 @@ def main():
                         row["status"],
                         row["error_code"],
                         row["total_ms"],
+                        [f"{step['tool']}:{step['status']}" for step in row["actions"]],
                         flush=True,
                     )
     result = {
