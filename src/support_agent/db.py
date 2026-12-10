@@ -42,9 +42,16 @@ class Draft(Base):
     payload: Mapped[dict] = mapped_column(JSON)
     fingerprint: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(32), default="pending")
+    recipient_area: Mapped[str | None] = mapped_column(String(64))
     request_key: Mapped[str] = mapped_column(String(80), unique=True)
     result: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class NotificationBinding(Base):
+    __tablename__ = "notification_bindings"
+    notification_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    area: Mapped[str] = mapped_column(String(64))
 
 
 class Event(Base):
