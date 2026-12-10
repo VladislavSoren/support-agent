@@ -16,6 +16,13 @@ from support_agent.agent import ANSWER_PROMPT, TOOL_PROMPT
 from support_agent.config import Settings
 from support_agent.db import IndexState, KnowledgeChunk, make_database
 from support_agent.planning import PLAN_PROMPT
+from support_agent.react import (
+    ACTION_PROMPT,
+    ASSESS_PROMPT,
+    REACT_ANSWER_PROMPT,
+    REPHRASE_PROMPT,
+    STATUS_STEP_PROMPT,
+)
 from support_agent.workflow import SYSTEM_PROMPT
 
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -187,12 +194,22 @@ def generate(settings, *, live=False, with_index=False, result_paths=()):
                 "agent_tools": TOOL_PROMPT,
                 "agent_answer": ANSWER_PROMPT,
                 "plan": PLAN_PROMPT,
+                "react_assessment": ASSESS_PROMPT,
+                "react_status": STATUS_STEP_PROMPT,
+                "react_rephrase": REPHRASE_PROMPT,
+                "react_tool": ACTION_PROMPT,
+                "react_answer": REACT_ANSWER_PROMPT,
             }.items()
         },
         policies=policies,
         policy_version=policy_version,
         evaluation=hashes(
-            [DATASET, Path("examples/evaluation.json"), Path("examples/benchmark/cases.json")]
+            [
+                DATASET,
+                Path("examples/evaluation.json"),
+                Path("examples/benchmark/cases.json"),
+                Path("examples/react/cases.json"),
+            ]
         ),
         results=hashes(result_paths),
         reranker=reranker,
