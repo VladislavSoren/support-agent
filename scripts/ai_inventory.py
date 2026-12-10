@@ -19,6 +19,7 @@ from support_agent.planning import PLAN_PROMPT
 from support_agent.react import (
     ACTION_PROMPT,
     ASSESS_PROMPT,
+    FINISH_PROMPT,
     REACT_ANSWER_PROMPT,
     REPHRASE_PROMPT,
     REVIEW_SOURCES_PROMPT,
@@ -199,6 +200,7 @@ def generate(settings, *, live=False, with_index=False, result_paths=()):
                 "react_status": STATUS_STEP_PROMPT,
                 "react_rephrase": REPHRASE_PROMPT,
                 "react_review_sources": REVIEW_SOURCES_PROMPT,
+                "react_finish": FINISH_PROMPT,
                 "react_tool": ACTION_PROMPT,
                 "react_answer": REACT_ANSWER_PROMPT,
             }.items()

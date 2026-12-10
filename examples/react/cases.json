@@ -5,7 +5,7 @@
       "id": "delivery-unknown",
       "intent": "investigation",
       "notification_status": "unknown",
-      "question": "Что означает фактический статус SMS? Можно ли установить, доставлено ли уведомление?",
+      "question": "Объясни текущий статус SMS по инструкции. Достаточно ответить, что означает фактический статус.",
       "expected": "answered",
       "expected_source": "delivery-statuses.md"
     },
@@ -13,7 +13,7 @@
       "id": "delivery-sent",
       "intent": "investigation",
       "notification_status": "sent",
-      "question": "Что означает фактический статус SMS? Можно ли установить, доставлено ли уведомление?",
+      "question": "Объясни текущий статус SMS по инструкции. Достаточно ответить, что означает фактический статус.",
       "expected": "answered",
       "expected_source": "delivery-statuses.md"
     },
