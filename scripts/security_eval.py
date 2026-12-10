@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -213,6 +214,7 @@ def main():
             Base.metadata.create_all(runtime.engine)
             rows = evaluate(runtime, cases, dispatcher, model, document)
     result = {
+        "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "dataset_version": version,
         "models": manifest,
         "context": settings.context_tokens,

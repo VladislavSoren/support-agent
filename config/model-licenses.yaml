@@ -7,3 +7,8 @@ qwen3:1.7b:
 embeddinggemma:
   license: Gemma
   source: https://huggingface.co/google/embeddinggemma-300m
+bge-reranker-v2-m3-int8:
+  name: BGE-M3 INT8
+  license: Apache-2.0
+  digest: 912fc1215c2dbff6499700534bd8d31253af01573861abbfc43afd1fab6cce5d
+  source: https://huggingface.co/onnx-community/bge-reranker-v2-m3-ONNX/tree/6f5ff65298512715a1e669753bc754d2bc8f367b

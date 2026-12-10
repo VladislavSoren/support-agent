@@ -53,7 +53,9 @@ class Inventory(BaseModel):
     policy_version: str | None
     evaluation: dict[str, Digest]
     results: dict[str, Digest]
+    reranker: Component | None
     reranker_files: dict[str, Digest]
+    source_config_sha256: Digest | None
     external_models_allowed: bool
 
 
@@ -132,6 +134,8 @@ def generate(settings, *, live=False, with_index=False, result_paths=()):
             "actions.py",
             "budget.py",
             "http_boundary.py",
+            "config.py",
+            "audit.py",
         )
     ]
     if settings.notification_policy_file:
@@ -141,6 +145,27 @@ def generate(settings, *, live=False, with_index=False, result_paths=()):
     else:
         policy_version = None
         policies = hashes(policy_paths)
+    reranker_files = (
+        {
+            item.name: digest(item)
+            for item in sorted(settings.reranker_dir.glob("*"))
+            if item.is_file()
+        }
+        if settings.reranker_dir
+        else {}
+    )
+    reranker = None
+    if settings.reranker_dir:
+        model_digest = reranker_files.get("model.onnx")
+        reference = licenses.get("bge-reranker-v2-m3-int8", {})
+        card = reference if model_digest and model_digest == reference.get("digest") else {}
+        reranker = Component(
+            provider="onnxruntime",
+            name=card.get("name", "local-cross-encoder"),
+            license=card.get("license", "unknown"),
+            license_source=card.get("source", "unknown"),
+            digest=model_digest,
+        )
     return Inventory(
         chat=component(settings.chat_provider, settings.chat_model, licenses, manifest.get("chat")),
         embeddings=component(
@@ -170,11 +195,11 @@ def generate(settings, *, live=False, with_index=False, result_paths=()):
             [DATASET, Path("examples/evaluation.json"), Path("examples/benchmark/cases.json")]
         ),
         results=hashes(result_paths),
-        reranker_files=(
-            {item.name: digest(item) for item in settings.reranker_dir.glob("*") if item.is_file()}
-            if settings.reranker_dir
-            else {}
-        ),
+        reranker=reranker,
+        reranker_files=reranker_files,
+        source_config_sha256=digest(settings.sources_config)
+        if settings.sources_config.is_file()
+        else None,
         external_models_allowed=settings.allow_external_models,
     )
 
