@@ -1,0 +1,9 @@
+qwen3:8b:
+  license: Apache-2.0
+  source: https://huggingface.co/Qwen/Qwen3-8B
+qwen3:1.7b:
+  license: Apache-2.0
+  source: https://huggingface.co/Qwen/Qwen3-1.7B
+embeddinggemma:
+  license: Gemma
+  source: https://huggingface.co/google/embeddinggemma-300m
