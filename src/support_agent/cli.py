@@ -7,6 +7,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import select
 
+from support_agent.access import LOCAL_ACTOR
 from support_agent.config import Settings
 from support_agent.db import Case
 from support_agent.domain import CaseInput, DomainError
@@ -25,6 +26,7 @@ def seed_demo(runtime):
     }:
         raise ValueError("Демонстрация требует локальный Dispatcher")
     results = []
+    area = runtime.notification_access.require_recipient("+79990000000", LOCAL_ACTOR)
     for name, marker in [
         ("sent", "DEMO_SENT"),
         ("unknown", "DEMO_UNKNOWN"),
@@ -40,10 +42,12 @@ def seed_demo(runtime):
             "support-demo-fixture-" + name + "-v1",
         )
         notification_id = result["notification_id"]
+        with runtime.sessions.begin() as db:
+            runtime.notification_access.bind_confirmed(db, notification_id, area)
         deadline = time.monotonic() + 45
         while result["status"] == "queued" and time.monotonic() < deadline:
             time.sleep(0.3)
-            result = runtime.notifications.get(notification_id)
+            result = runtime.notification_access.read(notification_id, actor=LOCAL_ACTOR)
         with runtime.sessions() as db:
             existing = db.scalar(select(Case).where(Case.notification_id == notification_id))
             existing_id = existing.id if existing else None

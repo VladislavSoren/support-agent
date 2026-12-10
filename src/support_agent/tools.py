@@ -1,6 +1,7 @@
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
+from support_agent.access import LOCAL_ACTOR
 from support_agent.domain import DraftInput
 
 
@@ -28,7 +29,7 @@ def build_tools(knowledge, notifications, actions):
             args_schema=SearchInput,
         ),
         "get_notification_status": StructuredTool.from_function(
-            notifications.get,
+            lambda notification_id: notifications.read(notification_id, actor=LOCAL_ACTOR),
             name="get_notification_status",
             description="Прочитать фактический статус и историю уведомления через API",
             args_schema=NotificationInput,

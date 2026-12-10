@@ -5,7 +5,7 @@ import json
 
 from sqlalchemy import select
 
-from support_agent.access import LOCAL_ACTOR, Actor, require_case
+from support_agent.access import LOCAL_ACTOR, Actor
 from support_agent.db import Case, Draft, Event, identifier
 from support_agent.domain import Conflict, DependencyUnavailable, DraftInput, NotFound
 from support_agent.locks import OperationLocks
@@ -29,9 +29,10 @@ def draft_view(row: Draft) -> dict:
 
 
 class ActionService:
-    def __init__(self, sessions, notifications):
+    def __init__(self, sessions, notifications, access):
         self.sessions = sessions
         self.notifications = notifications
+        self.access = access
         self.locks = OperationLocks(sessions.kw["bind"])
         self.on_prepare = None
 
@@ -48,7 +49,8 @@ class ActionService:
         payload["route"] = "priority"
         with self.locks.acquire("case:" + case_id):
             with self.sessions.begin() as db:
-                require_case(db.get(Case, case_id), actor)
+                case = self.access.require_case(db, db.get(Case, case_id), actor)
+                area = self._recipient_area(db, case, payload["phone"], actor)
                 # New drafts supersede pending proposals, never submitted operations.
                 for old in db.scalars(
                     select(Draft)
@@ -66,6 +68,7 @@ class ActionService:
                     payload=payload,
                     fingerprint=fingerprint(payload),
                     request_key=f"support-{draft_id}",
+                    recipient_area=area,
                 )
                 db.add(row)
                 db.flush()
@@ -81,12 +84,27 @@ class ActionService:
             self.on_prepare(view["id"])
         return view
 
-    @staticmethod
-    def _require_draft(db, row, actor):
+    def _recipient_area(self, db, case, phone, actor):
+        area = self.access.require_recipient(phone, actor)
+        if (
+            case.notification_id
+            and self.access.require_notification(db, case.notification_id, actor) != area
+        ):
+            raise NotFound("Получатель не найден в доступной группе")
+        return area
+
+    def _require_draft(self, db, row, actor):
         if row is None:
             raise NotFound("Черновик не найден")
         if actor is not None:
-            require_case(db.get(Case, row.case_id), actor, "Черновик не найден")
+            case = self.access.require_case(
+                db, db.get(Case, row.case_id), actor, message="Черновик не найден"
+            )
+            area = self._recipient_area(db, case, row.payload["phone"], actor)
+            if row.recipient_area and row.recipient_area != area:
+                raise NotFound("Черновик не найден")
+            if notification_id := row.result.get("notification_id"):
+                self.access.require_notification(db, notification_id, actor)
         return row
 
     def get(self, draft_id: str, *, actor: Actor | None = LOCAL_ACTOR) -> dict:
@@ -99,7 +117,7 @@ class ActionService:
         notification_id = draft["result"].get("notification_id")
         if draft["status"] != "submitted" or not notification_id:
             raise Conflict("Уведомление ещё не принято сервисом доставки")
-        return self.notifications.get(notification_id)
+        return self.access.read(notification_id, actor=actor)
 
     def edit(
         self,
@@ -115,6 +133,9 @@ class ActionService:
                 self._require_draft(db, row, actor)
                 if row.version != expected_version or row.status != "pending":
                     raise Conflict("Черновик уже изменён или решение принято")
+                row.recipient_area = self._recipient_area(
+                    db, db.get(Case, row.case_id), payload.phone, actor
+                )
                 row.payload = {**payload.model_dump(), "route": "priority"}
                 row.fingerprint = fingerprint(row.payload)
                 row.version += 1
@@ -189,6 +210,7 @@ class ActionService:
                 if not approved:
                     raise Conflict("Подтверждение этой версии не найдено")
                 payload, key, case_id = dict(row.payload), row.request_key, row.case_id
+                area = row.recipient_area
             # No DB transaction spans the external call. Crash recovery reuses the same key.
             try:
                 result = self.notifications.send(payload, key)
@@ -201,6 +223,8 @@ class ActionService:
                 status = "unknown"
             with self.sessions.begin() as db:
                 row = db.get(Draft, draft_id)
+                if status == "submitted" and area is not None:
+                    self.access.bind_confirmed(db, result["notification_id"], area)
                 row.result = result
                 row.status = status
                 db.add(

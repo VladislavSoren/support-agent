@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,9 +19,11 @@ class Settings(BaseSettings):
     sources_config: Path = Path("config/sources.yaml")
     knowledge_dir: Path = Path("examples/knowledge")
     knowledge_database_url: SecretStr = SecretStr("")
+    notification_policy_file: Path | None = None
     notification_url: str = "http://127.0.0.1:8080"
     notification_token: SecretStr = SecretStr("development-only-dispatcher-api")
     http_timeout: float = Field(default=10, gt=0, le=120)
+    allow_external_models: bool = False
     chat_provider: Literal["yandex", "ollama", "openai_compatible", "demo"] = "ollama"
     chat_model: str = "qwen3:8b"
     chat_base_url: str = "http://127.0.0.1:11434"
@@ -67,6 +70,27 @@ class Settings(BaseSettings):
             raise ValueError("SUPPORT_MCP_EMPLOYEE_ID отсутствует в настройках сотрудников")
         if self.reranker_dir is not None and self.search_mode != "hybrid":
             raise ValueError("Реранкер доступен для SUPPORT_SEARCH_MODE=hybrid")
+        model_connections = (
+            (self.chat_provider, self.chat_model, self.chat_base_url),
+            (self.embeddings_provider, self.embeddings_model, self.embeddings_base_url),
+        )
+        for provider, model, base_url in model_connections:
+            if provider in {"yandex", "openai_compatible"} and not self.allow_external_models:
+                raise ValueError("Внешние модели требуют SUPPORT_ALLOW_EXTERNAL_MODELS=true")
+            if provider == "ollama":
+                url = urlsplit(base_url)
+                if (
+                    "cloud" in model.casefold()
+                    or url.scheme not in {"http", "https"}
+                    or url.hostname
+                    not in {"127.0.0.1", "::1", "localhost", "ollama", "host.docker.internal"}
+                    or url.username is not None
+                    or url.query
+                    or url.fragment
+                ):
+                    raise ValueError(
+                        "Ollama требует разрешённый локальный адрес и локальную модель"
+                    )
         if self.investigation_mode != "workflow":
             if self.chat_provider != "ollama" or "cloud" in self.chat_model.casefold():
                 raise ValueError("Агентный режим требует локальную Ollama chat-модель")
@@ -98,5 +122,6 @@ class Settings(BaseSettings):
                 self.embeddings_model,
                 self.embeddings_query_model,
                 self.embeddings_base_url,
+                "filtered-v1",
             )
         )

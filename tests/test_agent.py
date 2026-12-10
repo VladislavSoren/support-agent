@@ -70,7 +70,7 @@ def test_agent_uses_native_tool_calls_and_structured_answer(runtime_factory):
     }
     assert [item["function"]["name"] for item in model.requests[1][1]] == ["search_knowledge"]
     observations = [m for m in model.requests[1][0] if isinstance(m, ToolMessage)]
-    assert [m.tool_call_id for m in observations] == ["status", "search"]
+    assert [m.tool_call_id for m in observations] == ["call-1-0", "call-1-1"]
     assert model.requests[-1][2]["additionalProperties"] is False
 
 

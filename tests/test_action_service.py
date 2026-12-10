@@ -3,8 +3,10 @@ from types import SimpleNamespace
 import pytest
 
 from support_agent.actions import ActionService
+from support_agent.config import Settings
 from support_agent.db import Base, Case, make_database
 from support_agent.domain import Conflict
+from support_agent.notification_access import NotificationAccess
 
 
 @pytest.fixture
@@ -17,7 +19,15 @@ def action_fixture(tmp_path):
         sent.append((payload, key))
         return {"notification_id": "created", "status": "queued"}
 
-    service = ActionService(sessions, SimpleNamespace(send=send))
+    client = SimpleNamespace(send=send)
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(
+        'areas: [{id: local, employees: [local-operator], recipients: ["+79991234567"]}]'
+    )
+    access = NotificationAccess(
+        sessions, client, Settings(_env_file=None, notification_policy_file=policy)
+    )
+    service = ActionService(sessions, client, access)
     with sessions.begin() as db:
         db.add(Case(id="case-1", question="Проверить SMS", intent="investigation"))
     draft = service.prepare("case-1", "+79991234567", "Ответ готов")

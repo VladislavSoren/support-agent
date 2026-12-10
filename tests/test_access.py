@@ -49,7 +49,7 @@ def test_http_cannot_read_modify_or_approve_another_employees_case(runtime_facto
     settings = setup(runtime)
     author = {"Authorization": "Bearer alice-fixture-token"}
     other = {"Authorization": "Bearer bob-fixture-token"}
-    payload = {"phone": "+79990000001", "text": "Ответ"}
+    payload = {"phone": "+79990001234", "text": "Ответ"}
     with TestClient(create_app(settings, runtime)) as client:
         case = client.post(
             "/api/cases",
@@ -94,7 +94,7 @@ async def test_mcp_uses_launch_identity_for_search_and_drafts(runtime_factory):
     with pytest.raises(ToolError, match="Обращение не найдено"):
         await mcp.call_tool(
             "prepare_notification",
-            {"case_id": case["id"], "phone": "+79990000001", "text": "Ответ"},
+            {"case_id": case["id"], "phone": "+79990001234", "text": "Ответ"},
         )
 
 
@@ -112,3 +112,54 @@ def test_context_budget_keeps_latest_question_and_limits_tool_output():
     assert payload["notification"]["status"] == "sent"
     assert len(payload["notification"].get("attempts", [])) <= 4
     assert 0 < len(payload["sources"]) < 10
+
+
+def test_notification_scope_before_dispatcher_and_cached_view(runtime_factory):
+    import httpx
+
+    reads = []
+
+    def handler(request):
+        identifier = request.url.path.rsplit("/", 1)[-1]
+        reads.append(identifier)
+        return httpx.Response(200, json={"notification_id": identifier, "status": "sent"})
+
+    runtime = runtime_factory(transport=httpx.MockTransport(handler))
+    settings = setup(runtime)
+    local = {"Authorization": "Bearer " + settings.api_token.get_secret_value()}
+    alice = {"Authorization": "Bearer alice-fixture-token"}
+    with TestClient(create_app(settings, runtime)) as client:
+        item = client.post(
+            "/api/cases",
+            json={"question": "Разбери уведомление", "notification_id": "private-1"},
+            headers=alice,
+        ).json()
+        assert item["notification"]["status"] == "sent"
+        assert reads == ["private-1"]
+        response = client.post(
+            "/api/cases",
+            json={"question": "Разбери уведомление", "notification_id": "private-1"},
+            headers=local,
+        )
+        assert response.status_code == 404
+        ordinary = client.post(
+            "/api/cases", json={"question": "Новое обращение"}, headers=local
+        ).json()
+        assert (
+            client.post(
+                "/api/cases/" + ordinary["id"] + "/messages",
+                json={"text": "Проверь ID", "notification_id": "private-1"},
+                headers=local,
+            ).status_code
+            == 404
+        )
+        assert reads == ["private-1"]
+        policy = runtime.settings.notification_policy_file
+        policy.write_text(
+            policy.read_text().replace(
+                "employees: [alice, specialist-a]", "employees: [specialist-a]"
+            )
+        )
+        assert client.get("/api/cases/" + item["id"], headers=alice).status_code == 404
+        assert client.get("/api/cases", headers=alice).json() == []
+        assert reads == ["private-1"]

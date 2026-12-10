@@ -119,7 +119,11 @@ def build_chat(settings: Settings) -> BaseChatModel:
         return ChatOllama(
             **common,
             base_url=settings.chat_base_url,
-            client_kwargs={"timeout": settings.model_timeout},
+            client_kwargs={
+                "timeout": settings.model_timeout,
+                "trust_env": False,
+                "follow_redirects": False,
+            },
             reasoning=False,
             format="json",
             num_ctx=settings.context_tokens,
@@ -154,6 +158,7 @@ class LocalOllamaEmbeddings(OllamaEmbeddings):
             self.base_url.rstrip("/") + "/api/embed",
             json={"model": self.model, "input": [text]},
             timeout=min(remaining, self.client_kwargs["timeout"]),
+            trust_env=False,
         )
         response.raise_for_status()
         return response.json()["embeddings"][0]
@@ -166,7 +171,11 @@ def build_embeddings(settings: Settings) -> Embeddings:
         return LocalOllamaEmbeddings(
             model=settings.embeddings_model,
             base_url=settings.embeddings_base_url,
-            client_kwargs={"timeout": settings.model_timeout},
+            client_kwargs={
+                "timeout": settings.model_timeout,
+                "trust_env": False,
+                "follow_redirects": False,
+            },
         )
     key = settings.embeddings_api_key.get_secret_value()
     if not key:
@@ -205,6 +214,7 @@ class OllamaAgentModel:
             self.settings.chat_base_url.rstrip("/") + "/api/show",
             json={"model": self.settings.chat_model},
             timeout=min(self.settings.model_timeout, timeout),
+            trust_env=False,
         )
         response.raise_for_status()
         if "tools" not in response.json().get("capabilities", ()):
@@ -216,7 +226,11 @@ class OllamaAgentModel:
             model=self.settings.chat_model,
             temperature=0,
             base_url=self.settings.chat_base_url,
-            client_kwargs={"timeout": min(self.settings.model_timeout, timeout)},
+            client_kwargs={
+                "timeout": min(self.settings.model_timeout, timeout),
+                "trust_env": False,
+                "follow_redirects": False,
+            },
             reasoning=False,
             num_ctx=self.settings.context_tokens,
             num_predict=self.settings.response_tokens,

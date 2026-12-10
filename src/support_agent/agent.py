@@ -58,11 +58,13 @@ class GroundedAnswer(Answer):
 
 
 class AgentRun:
-    def __init__(self, settings, knowledge, tools, model, state):
+    def __init__(self, settings, knowledge, tools, model, state, access, data_policy):
         self.settings = settings
         self.knowledge = knowledge
         self.tools = tools
         self.model = model
+        self.access = access
+        self.data_policy = data_policy
         self.state = state
         self.actor = Actor(
             state.get("actor_id", LOCAL_ACTOR.id), state.get("actor_role", "support")
@@ -145,7 +147,9 @@ class AgentRun:
             self.seen.add(signature)
             if name == "get_notification_status":
                 with tool_deadline(self.deadline):
-                    result = self.tools[name].invoke(arguments)
+                    result = self.access.read(
+                        value, actor=self.actor, case_id=self.state["case_id"]
+                    )
                 if result["notification_id"] != self.state["notification_id"]:
                     return {"error": "notification_id_out_of_scope"}
                 self.notification = result
@@ -245,14 +249,35 @@ class AgentRun:
                 calls = calls[: max(0, remaining)]
             if not calls:
                 break
-            exchange = [AIMessage(content="", tool_calls=calls)]
-            for call in calls:
+            exchange = [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "id": f"call-{self.calls}-{index}",
+                            "name": call["name"]
+                            if call["name"] in self.tools and call["name"] != "prepare_notification"
+                            else "unknown_tool",
+                            "args": self.data_policy.result(
+                                {
+                                    key: value
+                                    for key, value in call["args"].items()
+                                    if key in {"query", "limit", "notification_id"}
+                                }
+                            ),
+                        }
+                        for index, call in enumerate(calls)
+                    ],
+                )
+            ]
+            for index, call in enumerate(calls):
                 data = self.read_tool(call["name"], call["args"], prioritize_retry=True)
+                clean_call = exchange[0].tool_calls[index]
                 exchange.append(
                     ToolMessage(
                         content=as_json(data),
-                        tool_call_id=call["id"],
-                        name=call["name"],
+                        tool_call_id=clean_call["id"],
+                        name=clean_call["name"],
                     )
                 )
                 if self.error:
@@ -276,6 +301,7 @@ class AgentRun:
             )
             answer = GroundedAnswer.model_validate_json(result.content)
             self.valid_json = True
+            answer.text = self.data_policy.text(answer.text)
             allowed = {row["source_id"] for row in payload["sources"]}
             if set(answer.source_ids) - allowed or (
                 allowed and not answer.source_ids and not answer.needs_human

@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
@@ -107,7 +108,11 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             return JSONResponse({"detail": "Некорректная длина запроса"}, status_code=400)
         if content_length > 65536:
             return JSONResponse({"detail": "Слишком большой запрос"}, status_code=413)
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as error:
+            logger.warning("request_failed id=%s type=%s", correlation_id, type(error).__name__)
+            response = JSONResponse({"detail": "Операция временно недоступна"}, status_code=500)
         response.headers["X-Request-ID"] = correlation_id
         logger.info(
             "request id=%s method=%s status=%s",
@@ -116,6 +121,10 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             response.status_code,
         )
         return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, error):
+        return JSONResponse({"detail": "Некорректные поля запроса"}, status_code=422)
 
     @app.exception_handler(DomainError)
     async def domain_error(request, error):

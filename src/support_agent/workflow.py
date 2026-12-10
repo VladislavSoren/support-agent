@@ -52,12 +52,16 @@ class InvestigationState(TypedDict, total=False):
 
 
 class InvestigationWorkflow:
-    def __init__(self, settings, tools, chat, checkpointer, knowledge, agent_model):
+    def __init__(
+        self, settings, tools, chat, checkpointer, knowledge, agent_model, access, data_policy
+    ):
         self.settings = settings
         self.tools = tools
         self.chat = chat
         self.knowledge = knowledge
         self.agent_model = agent_model
+        self.access = access
+        self.data_policy = data_policy
         graph = StateGraph(InvestigationState)
         graph.add_node("route", lambda state: {})
         graph.add_node("ask_identifier", self.ask_identifier)
@@ -86,7 +90,15 @@ class InvestigationWorkflow:
             runner = PlanRun
         else:
             runner = AgentRun
-        return runner(self.settings, self.knowledge, self.tools, self.agent_model, state).run()
+        return runner(
+            self.settings,
+            self.knowledge,
+            self.tools,
+            self.agent_model,
+            state,
+            self.access,
+            self.data_policy,
+        ).run()
 
     def ask_identifier(self, state):
         return {
@@ -96,17 +108,11 @@ class InvestigationWorkflow:
             ).model_dump(),
         }
 
-    def _invoke_tool(self, name, args, state):
-        if state.get("tool_calls", 0) >= self.settings.max_tool_calls:
-            raise ValueError("Исчерпан лимит вызовов инструментов")
-        return self.tools[name].invoke(args)
-
     def read_status(self, state):
         try:
-            result = self._invoke_tool(
-                "get_notification_status",
-                {"notification_id": state["notification_id"]},
-                state,
+            actor = Actor(state["actor_id"], state["actor_role"])
+            result = self.access.read(
+                state["notification_id"], actor=actor, case_id=state["case_id"]
             )
             return {
                 "notification": result,
@@ -197,6 +203,7 @@ class InvestigationWorkflow:
             if content.startswith(fence):
                 content = content.split("\n", 1)[1].rsplit(fence, 1)[0]
             answer = Answer.model_validate_json(content)
+            answer.text = self.data_policy.text(answer.text)
             allowed = {row["source_id"] for row in payload["sources"]}
             if set(answer.source_ids) - allowed:
                 raise ValueError("Модель сослалась на отсутствующий источник")

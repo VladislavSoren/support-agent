@@ -33,8 +33,8 @@ class Plan(BaseModel):
 
 
 class PlanRun(AgentRun):
-    def __init__(self, settings, knowledge, tools, model, state):
-        super().__init__(settings, knowledge, tools, model, state)
+    def __init__(self, settings, knowledge, tools, model, state, access, data_policy):
+        super().__init__(settings, knowledge, tools, model, state, access, data_policy)
         self.coverage = []
         self.planned = False
 

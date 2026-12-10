@@ -6,10 +6,12 @@ from sqlalchemy import text
 
 from support_agent.actions import ActionService
 from support_agent.config import Settings
+from support_agent.data_policy import DataPolicy
 from support_agent.db import make_database
 from support_agent.knowledge import KnowledgeService
 from support_agent.locks import OperationLocks
 from support_agent.models import OllamaAgentModel, build_chat, build_embeddings
+from support_agent.notification_access import NotificationAccess
 from support_agent.notifications import NotificationClient
 from support_agent.service import CaseService
 from support_agent.tools import build_tools
@@ -30,10 +32,12 @@ class Runtime:
         self.engine, self.sessions = make_database(settings.database_url)
         self.stack = ExitStack()
         self.locks = OperationLocks(self.engine)
+        self.data_policy = DataPolicy(settings)
         self.knowledge = KnowledgeService(
             settings,
             self.sessions,
             embeddings or build_embeddings(settings),
+            data_policy=self.data_policy,
         )
         self.chat = chat or build_chat(settings)
         self.agent_model = agent_model or OllamaAgentModel(settings)
@@ -42,7 +46,9 @@ class Runtime:
             settings.notification_token.get_secret_value(),
             settings.http_timeout,
         )
-        self.actions = ActionService(self.sessions, self.notifications)
+        self.notification_access = NotificationAccess(self.sessions, self.notifications, settings)
+        self.notification_access.data_policy = self.data_policy
+        self.actions = ActionService(self.sessions, self.notifications, self.notification_access)
 
     def __enter__(self):
         try:
@@ -57,7 +63,7 @@ class Runtime:
                     SqliteSaver.from_conn_string(str(self.settings.checkpoint_path)),
                 )
                 self.checkpointer.setup()
-            self.tools = build_tools(self.knowledge, self.notifications, self.actions)
+            self.tools = build_tools(self.knowledge, self.notification_access, self.actions)
             self.workflow = InvestigationWorkflow(
                 self.settings,
                 self.tools,
@@ -65,6 +71,8 @@ class Runtime:
                 self.checkpointer,
                 self.knowledge,
                 self.agent_model,
+                self.notification_access,
+                self.data_policy,
             )
             self.approvals = ApprovalWorkflow(self.actions, self.checkpointer, self.locks)
             self.actions.on_prepare = self.approvals.start
@@ -73,6 +81,8 @@ class Runtime:
                 self.workflow,
                 self.locks,
                 self.settings.max_graph_steps,
+                self.notification_access,
+                self.data_policy,
             )
             return self
         except BaseException:
@@ -88,7 +98,7 @@ class Runtime:
         with self.engine.connect() as db:
             db.execute(text("SELECT 1 FROM support_cases LIMIT 1"))
             revision = db.execute(text("SELECT version_num FROM alembic_version")).scalar()
-            if revision != "0002":
+            if revision != "0003":
                 raise RuntimeError("Схема приложения требует миграции")
         return {
             "status": "ready",

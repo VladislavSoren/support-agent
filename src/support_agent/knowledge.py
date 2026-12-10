@@ -19,6 +19,7 @@ from sqlalchemy import MetaData, Table, delete, select
 
 from support_agent.access import LOCAL_ACTOR, Actor, Role
 from support_agent.config import Settings
+from support_agent.data_policy import DataPolicy
 from support_agent.db import IndexState, KnowledgeChunk, identifier, make_database
 from support_agent.domain import DependencyUnavailable, IndexMismatch, SourceHit
 from support_agent.locks import OperationLocks
@@ -146,10 +147,13 @@ class SearchResult:
 
 
 class KnowledgeService:
-    def __init__(self, settings: Settings, sessions, embeddings, reranker=None):
+    def __init__(
+        self, settings: Settings, sessions, embeddings, reranker=None, *, data_policy=None
+    ):
         self.settings = settings
         self.sessions = sessions
         self.embeddings = embeddings
+        self.data_policy = data_policy or DataPolicy(settings)
         self.locks = OperationLocks(sessions.kw["bind"])
         self.lexical_lock = Lock()
         self.lexical_snapshot = None
@@ -201,7 +205,9 @@ class KnowledgeService:
             chunks = splitter.split_documents([doc for doc in docs if doc.page_content.strip()])
             if len(chunks) > 10000:
                 raise ValueError("Первый выпуск поддерживает до 10000 фрагментов")
-            vectors = self.embeddings.embed_documents([doc.page_content for doc in chunks])
+            vectors = self.embeddings.embed_documents(
+                [self.data_policy.text(doc.page_content) for doc in chunks]
+            )
             if len(vectors) != len(chunks):
                 raise ValueError("Число эмбеддингов не соответствует числу фрагментов")
             vectors = [valid_vector(vector) for vector in vectors]
@@ -255,6 +261,7 @@ class KnowledgeService:
     def retrieve(self, query: str, limit: int = 4, *, actor: Actor = LOCAL_ACTOR) -> SearchResult:
         if not query.strip() or len(query) > 4000 or not 1 <= limit <= 10:
             raise ValueError("Некорректный запрос поиска или лимит")
+        query = self.data_policy.text(query)
         mode = self.settings.search_mode
         depth = self.settings.search_candidates if mode == "hybrid" else limit
         with self.sessions() as db:
@@ -312,7 +319,8 @@ class KnowledgeService:
                     hit["search_mode"] = mode
                 if degradation:
                     hit["search_degradation"] = degradation
-                hits.append(hit)
+                if safe := self.data_policy.source(hit):
+                    hits.append(safe)
         if rerank and hits:
             try:
                 reranked = self.reranker.score(query, [hit["text"] for hit in hits])

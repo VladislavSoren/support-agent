@@ -1,0 +1,8 @@
+version: demo-v1
+areas:
+  - id: demo-a
+    employees: [local-operator]
+    recipients: ["+79990000000"]
+  - id: demo-b
+    employees: [demo-other]
+    recipients: ["+79990000001"]

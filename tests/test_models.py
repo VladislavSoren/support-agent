@@ -44,6 +44,7 @@ def test_yandex_embeddings_use_separate_models_and_single_strings():
 def test_adapters_build_without_network():
     yandex = Settings(
         _env_file=None,
+        allow_external_models=True,
         chat_provider="yandex",
         chat_model="yandexgpt",
         chat_base_url="https://ai.api.cloud.yandex.net/v1",
@@ -69,7 +70,7 @@ def test_cloud_key_is_required():
     import pytest
 
     with pytest.raises(ValueError, match="CHAT_API_KEY"):
-        build_chat(Settings(_env_file=None, chat_provider="yandex"))
+        build_chat(Settings(_env_file=None, chat_provider="yandex", allow_external_models=True))
 
 
 def test_yandex_chat_wire_contract_uses_configured_uri():
@@ -101,6 +102,7 @@ def test_yandex_chat_wire_contract_uses_configured_uri():
 
     settings = Settings(
         _env_file=None,
+        allow_external_models=True,
         chat_provider="yandex",
         chat_model="yandexgpt",
         chat_base_url="http://yandex.test/v1",

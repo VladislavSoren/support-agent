@@ -2,25 +2,30 @@ from time import perf_counter
 
 from sqlalchemy import select
 
-from support_agent.access import LOCAL_ACTOR, Actor, require_case
+from support_agent.access import LOCAL_ACTOR, Actor
 from support_agent.db import Case, Draft, Event, identifier
-from support_agent.domain import CaseInput, MessageInput
+from support_agent.domain import CaseInput, MessageInput, NotFound
 
 
 class CaseService:
-    def __init__(self, sessions, workflow, locks, max_graph_steps):
+    def __init__(self, sessions, workflow, locks, max_graph_steps, access, data_policy):
         self.sessions = sessions
         self.workflow = workflow
         self.locks = locks
         self.max_graph_steps = max_graph_steps
+        self.access = access
+        self.data_policy = data_policy
 
     def create(self, payload: CaseInput, *, actor: Actor = LOCAL_ACTOR):
         with self.sessions.begin() as db:
+            self.access.require_active(actor)
+            if payload.notification_id:
+                self.access.require_notification(db, payload.notification_id, actor)
             row = Case(
                 id=identifier(),
                 owner_id=actor.id,
                 access_role=actor.role,
-                question=payload.question,
+                question=self.data_policy.text(payload.question),
                 intent=payload.intent,
                 notification_id=payload.notification_id,
             )
@@ -33,23 +38,28 @@ class CaseService:
     def message(self, case_id: str, payload: MessageInput, *, actor: Actor = LOCAL_ACTOR):
         with self.locks.acquire("case:" + case_id):
             with self.sessions.begin() as db:
-                row = require_case(db.get(Case, case_id), actor)
-                row.question = (row.question + "\nУточнение: " + payload.text)[-8000:]
-                if payload.notification_id:
+                row = self.access.require_case(db, db.get(Case, case_id), actor)
+                row.question = (
+                    row.question + "\nУточнение: " + self.data_policy.text(payload.text)
+                )[-8000:]
+                if payload.notification_id and row.notification_id != payload.notification_id:
+                    self.access.require_notification(db, payload.notification_id, actor)
                     row.notification_id = payload.notification_id
+                    row.answer, row.sources, row.notification = {}, [], {}
+                    row.status = "open"
         return self.run(case_id, actor=actor)
 
     def run(self, case_id, *, actor: Actor = LOCAL_ACTOR):
         with self.locks.acquire("case:" + case_id):
             with self.sessions() as db:
-                row = require_case(db.get(Case, case_id), actor)
+                row = self.access.require_case(db, db.get(Case, case_id), actor)
                 state = {
                     "case_id": case_id,
                     "actor_id": actor.id,
                     "actor_role": row.access_role,
                     "diagnostics": {},
                     "actions": [],
-                    "question": row.question,
+                    "question": self.data_policy.text(row.question),
                     "intent": row.intent,
                     "notification_id": row.notification_id,
                     "notification": {},
@@ -68,7 +78,7 @@ class CaseService:
                 },
             )
             with self.sessions.begin() as db:
-                row = db.get(Case, case_id)
+                row = self.access.require_case(db, db.get(Case, case_id), actor)
                 row.answer = result["answer"]
                 row.status = result["status"]
                 row.notification = result.get("notification", {})
@@ -92,7 +102,7 @@ class CaseService:
 
     def get(self, case_id, *, actor: Actor = LOCAL_ACTOR):
         with self.sessions() as db:
-            row = require_case(db.get(Case, case_id), actor)
+            row = self.access.require_case(db, db.get(Case, case_id), actor)
             drafts = db.scalars(
                 select(Draft).where(Draft.case_id == case_id).order_by(Draft.created_at)
             ).all()
@@ -101,13 +111,33 @@ class CaseService:
             ).all()
             return {
                 "id": row.id,
-                "question": row.question,
+                "question": self.data_policy.text(row.question),
                 "intent": row.intent,
                 "notification_id": row.notification_id,
                 "status": row.status,
-                "answer": row.answer,
-                "sources": row.sources,
-                "notification": row.notification,
+                "answer": {
+                    **row.answer,
+                    **(
+                        {
+                            "source_ids": [
+                                value
+                                for value in row.answer["source_ids"]
+                                if self.data_policy.text(value) == value
+                            ]
+                        }
+                        if "source_ids" in row.answer
+                        else {}
+                    ),
+                    **(
+                        {"text": self.data_policy.text(row.answer["text"])}
+                        if "text" in row.answer
+                        else {}
+                    ),
+                },
+                "sources": [
+                    source for item in row.sources if (source := self.data_policy.source(item))
+                ],
+                "notification": self.data_policy.result(row.notification),
                 "draft_ids": [draft.id for draft in drafts],
                 "events": [
                     {
@@ -121,12 +151,23 @@ class CaseService:
 
     def list(self, *, actor: Actor = LOCAL_ACTOR):
         with self.sessions() as db:
-            return [
-                {"id": row.id, "question": row.question[:120], "status": row.status}
-                for row in db.scalars(
-                    select(Case)
-                    .where(Case.owner_id == actor.id, Case.access_role.in_(("support", actor.role)))
-                    .order_by(Case.created_at.desc())
-                    .limit(100)
+            rows = []
+            self.access.require_active(actor)
+            for row in db.scalars(
+                select(Case)
+                .where(Case.owner_id == actor.id, Case.access_role.in_(("support", actor.role)))
+                .order_by(Case.created_at.desc())
+                .limit(100)
+            ):
+                try:
+                    self.access.require_case(db, row, actor)
+                except NotFound:
+                    continue
+                rows.append(
+                    {
+                        "id": row.id,
+                        "question": self.data_policy.text(row.question)[:120],
+                        "status": row.status,
+                    }
                 )
-            ]
+            return rows

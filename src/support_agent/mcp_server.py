@@ -58,11 +58,13 @@ def create_mcp(settings=None, runtime=None):
         )
 
     @server.tool()
-    def get_notification_status(notification_id: str) -> dict:
+    def get_notification_status(notification_id: str, case_id: str | None = None) -> dict:
         """Получить статус и историю уведомления через HTTP API."""
         return tool_result(
-            lambda: holder["runtime"].notifications.get(
+            lambda: holder["runtime"].notification_access.read(
                 NotificationInput(notification_id=notification_id).notification_id,
+                actor=actor,
+                case_id=case_id,
             )
         )
 
