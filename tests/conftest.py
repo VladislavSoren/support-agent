@@ -50,7 +50,7 @@ def runtime_factory(tmp_path):
         with engine.begin() as db:
             db.execute(text("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32))"))
             if not db.execute(text("SELECT version_num FROM alembic_version")).first():
-                db.execute(text("INSERT INTO alembic_version VALUES ('0003')"))
+                db.execute(text("INSERT INTO alembic_version VALUES ('0004')"))
         engine.dispose()
         transport = transport or httpx.MockTransport(
             lambda request: httpx.Response(

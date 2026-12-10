@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     sources_config: Path = Path("config/sources.yaml")
     knowledge_dir: Path = Path("examples/knowledge")
     knowledge_database_url: SecretStr = SecretStr("")
+    approval_ttl_seconds: int = Field(default=900, ge=1, le=86400)
     notification_policy_file: Path | None = None
     notification_url: str = "http://127.0.0.1:8080"
     notification_token: SecretStr = SecretStr("development-only-dispatcher-api")
@@ -106,12 +107,16 @@ class Settings(BaseSettings):
             raise ValueError("Демонстрационные адаптеры требуют SUPPORT_DEMO_MODE=true")
         return self
 
+    def actor_by_id(self, actor_id):
+        if actor_id == LOCAL_ACTOR.id:
+            return LOCAL_ACTOR
+        return next(
+            (employee.actor for employee in self.employees if employee.id == actor_id), None
+        )
+
     @property
     def mcp_actor(self):
-        return next(
-            (employee.actor for employee in self.employees if employee.id == self.mcp_employee_id),
-            LOCAL_ACTOR,
-        )
+        return self.actor_by_id(self.mcp_employee_id)
 
     @property
     def embedding_signature(self) -> str:

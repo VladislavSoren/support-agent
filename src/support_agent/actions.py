@@ -2,11 +2,12 @@
 
 import hashlib
 import json
+from time import time
 
 from sqlalchemy import select
 
 from support_agent.access import LOCAL_ACTOR, Actor
-from support_agent.db import Case, Draft, Event, identifier
+from support_agent.db import Case, Draft, DraftApproval, Event, identifier
 from support_agent.domain import Conflict, DependencyUnavailable, DraftInput, NotFound
 from support_agent.locks import OperationLocks
 
@@ -16,23 +17,28 @@ def fingerprint(payload: dict) -> str:
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def draft_view(row: Draft) -> dict:
+def draft_view(row: Draft, data_policy=None) -> dict:
+    payload = dict(row.payload)
+    if data_policy and "text" in payload:
+        payload["text"] = data_policy.credentials(payload["text"])
+    result = data_policy.result(row.result) if data_policy else row.result
     return {
         "id": row.id,
         "case_id": row.case_id,
         "version": row.version,
-        "payload": row.payload,
+        "payload": payload,
         "status": row.status,
-        "result": row.result,
+        "result": result,
         "fingerprint": row.fingerprint,
     }
 
 
 class ActionService:
-    def __init__(self, sessions, notifications, access):
+    def __init__(self, sessions, notifications, access, *, clock=time):
         self.sessions = sessions
         self.notifications = notifications
         self.access = access
+        self.clock = clock
         self.locks = OperationLocks(sessions.kw["bind"])
         self.on_prepare = None
 
@@ -47,6 +53,7 @@ class ActionService:
     ) -> dict:
         payload = DraftInput(phone=phone, text=text, strategy=strategy).model_dump()
         payload["route"] = "priority"
+        self._check_message(payload)
         with self.locks.acquire("case:" + case_id):
             with self.sessions.begin() as db:
                 case = self.access.require_case(db, db.get(Case, case_id), actor)
@@ -72,7 +79,7 @@ class ActionService:
                 )
                 db.add(row)
                 db.flush()
-                view = draft_view(row)
+                view = self._view(row)
                 db.add(
                     Event(
                         case_id=case_id,
@@ -83,6 +90,14 @@ class ActionService:
         if self.on_prepare:
             self.on_prepare(view["id"])
         return view
+
+    def _check_message(self, payload):
+        policy = self.access.data_policy
+        if policy and policy.credentials(payload["text"]) != payload["text"]:
+            raise Conflict("Текст черновика содержит защищаемые данные")
+
+    def _view(self, row):
+        return draft_view(row, self.access.data_policy)
 
     def _recipient_area(self, db, case, phone, actor):
         area = self.access.require_recipient(phone, actor)
@@ -110,12 +125,12 @@ class ActionService:
     def get(self, draft_id: str, *, actor: Actor | None = LOCAL_ACTOR) -> dict:
         with self.sessions() as db:
             row = db.get(Draft, draft_id)
-            return draft_view(self._require_draft(db, row, actor))
+            return self._view(self._require_draft(db, row, actor))
 
     def delivery(self, draft_id: str, *, actor: Actor = LOCAL_ACTOR) -> dict:
         draft = self.get(draft_id, actor=actor)
         notification_id = draft["result"].get("notification_id")
-        if draft["status"] != "submitted" or not notification_id:
+        if not notification_id:
             raise Conflict("Уведомление ещё не принято сервисом доставки")
         return self.access.read(notification_id, actor=actor)
 
@@ -137,10 +152,11 @@ class ActionService:
                     db, db.get(Case, row.case_id), payload.phone, actor
                 )
                 row.payload = {**payload.model_dump(), "route": "priority"}
+                self._check_message(row.payload)
                 row.fingerprint = fingerprint(row.payload)
                 row.version += 1
                 db.flush()
-                view = draft_view(row)
+                view = self._view(row)
                 db.add(
                     Event(
                         case_id=row.case_id,
@@ -159,13 +175,37 @@ class ActionService:
                 self._require_draft(db, row, actor)
                 if row.version != version:
                     raise Conflict("Версия черновика изменилась, проверьте новый текст")
-                if row.status in {"submitted", "approved", "unknown"} and approved:
-                    return draft_view(row)
+                if row.status == "submitted" and approved:
+                    return self._view(row)
                 if row.status == "rejected" and not approved:
-                    return draft_view(row)
-                if row.status != "pending":
+                    return self._view(row)
+                if row.status not in {"pending", "approved", "unknown"} or (
+                    not approved and (row.attempt_started_at is not None or row.status == "unknown")
+                ):
                     raise Conflict("Решение по этому черновику уже принято")
-                row.status = "approved" if approved else "rejected"
+                policy = self.access.require_active(actor)
+                current = db.get(DraftApproval, draft_id)
+                instant = self.clock()
+                if approved and self._matches(current, row, actor, policy, instant):
+                    return self._view(row)
+                if approved and row.fingerprint != fingerprint(row.payload):
+                    raise Conflict("Содержимое черновика изменено")
+                if approved:
+                    db.merge(
+                        DraftApproval(
+                            draft_id=row.id,
+                            actor_id=actor.id,
+                            version=row.version,
+                            fingerprint=row.fingerprint,
+                            policy_version=policy.version,
+                            approved_at=instant,
+                            expires_at=instant + self.access.settings.approval_ttl_seconds,
+                        )
+                    )
+                elif current:
+                    db.delete(current)
+                if row.status != "unknown":
+                    row.status = "approved" if approved else "rejected"
                 db.add(
                     Event(
                         case_id=row.case_id,
@@ -175,45 +215,60 @@ class ActionService:
                             "version": version,
                             "approved": approved,
                             "fingerprint": row.fingerprint,
+                            "actor_id": actor.id,
+                            "policy_version": policy.version,
                         },
                     )
                 )
                 db.flush()
-                return draft_view(row)
+                return self._view(row)
+
+    @staticmethod
+    def _matches(approval, row, actor, policy, instant):
+        return (
+            approval is not None
+            and approval.actor_id == actor.id
+            and approval.version == row.version
+            and approval.fingerprint == row.fingerprint
+            and approval.policy_version == policy.version
+            and approval.expires_at > instant
+        )
 
     def execute(self, draft_id: str) -> dict:
         with self.locks.acquire("draft:" + draft_id):
-            with self.sessions() as db:
-                row = db.get(Draft, draft_id)
+            with self.sessions.begin() as db:
+                row = db.get(Draft, draft_id, with_for_update=True)
                 if row is None:
                     raise NotFound("Черновик не найден")
                 if row.status == "submitted":
-                    return draft_view(row)
+                    return self._view(row)
                 if row.status not in {"approved", "unknown"}:
                     raise Conflict("Для отправки требуется подтверждение сотрудника")
                 if row.fingerprint != fingerprint(row.payload):
                     raise Conflict("Содержимое подтверждённого черновика изменено")
-                # Search for this draft's exact approval, other drafts do not revoke it.
-                decisions = db.scalars(
-                    select(Event).where(
-                        Event.case_id == row.case_id,
-                        Event.kind == "action_decision",
-                    )
-                ).all()
-                approved = any(
-                    event.details.get("draft_id") == row.id
-                    and event.details.get("version") == row.version
-                    and event.details.get("fingerprint") == row.fingerprint
-                    and event.details.get("approved") is True
-                    for event in decisions
-                )
-                if not approved:
-                    raise Conflict("Подтверждение этой версии не найдено")
+                self._check_message(row.payload)
+                approval = db.get(DraftApproval, draft_id)
+                actor = self.access.settings.actor_by_id(approval.actor_id) if approval else None
+                instant = self.clock()
+                if actor is None:
+                    raise Conflict("Подтверждение отсутствует или истекло")
+                policy = self.access.require_active(actor)
+                if not self._matches(approval, row, actor, policy, instant):
+                    raise Conflict("Подтверждение отсутствует или истекло")
+                self._require_draft(db, row, actor)
+                case = db.get(Case, row.case_id)
+                area = self._recipient_area(db, case, row.payload["phone"], actor)
+                if row.result.get("notification_id"):
+                    return self._view(row)
+                row.recipient_area = area
+                if row.attempt_started_at is None:
+                    row.attempt_started_at = instant
                 payload, key, case_id = dict(row.payload), row.request_key, row.case_id
-                area = row.recipient_area
             # No DB transaction spans the external call. Crash recovery reuses the same key.
             try:
                 result = self.notifications.send(payload, key)
+                if self.access.data_policy:
+                    result = self.access.data_policy.result(result)
                 status = "submitted"
             except DependencyUnavailable:
                 result = {
@@ -235,4 +290,4 @@ class ActionService:
                     )
                 )
                 db.flush()
-                return draft_view(row)
+                return self._view(row)

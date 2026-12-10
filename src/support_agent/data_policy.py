@@ -38,13 +38,15 @@ class DataPolicy:
             )
         )
 
-    def text(self, value: str) -> str:
+    def credentials(self, value: str) -> str:
         for secret in self.secrets:
             value = value.replace(secret, "[секрет]")
         value = CREDENTIAL.sub("[секрет]", value)
         value = LABELED.sub("[секрет]", value)
-        value = SQL_CREDENTIAL.sub("[секрет]", value)
-        value = EMAIL.sub("[почта]", value)
+        return SQL_CREDENTIAL.sub("[секрет]", value)
+
+    def text(self, value: str) -> str:
+        value = EMAIL.sub("[почта]", self.credentials(value))
         return PHONE.sub("[телефон]", value)
 
     def result(self, value):

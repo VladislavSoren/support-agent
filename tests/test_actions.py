@@ -166,3 +166,40 @@ def test_uncertain_http_result_reuses_original_key(runtime_factory):
     assert runtime.approvals.decide(draft["id"], 1, True)["status"] == "submitted"
     assert len(calls) == 2
     assert calls[0] == calls[1]
+
+
+def test_expired_consent_requires_fresh_confirmation_and_reuses_key(runtime_factory):
+    attempts = []
+
+    def send(request):
+        attempts.append((request.headers["Idempotency-Key"], request.content))
+        if len(attempts) == 1:
+            raise httpx.ReadTimeout("synthetic timeout")
+        return httpx.Response(202, json={"notification_id": "confirmed-again", "status": "queued"})
+
+    runtime = runtime_factory(transport=httpx.MockTransport(send))
+    clock = [1000.0]
+    runtime.actions.clock = lambda: clock[0]
+    case = runtime.cases.create(CaseInput(question="Доставка SMS"))
+    draft = runtime.actions.prepare(case["id"], "+79991234567", "Ответ")
+    runtime.actions.decide(draft["id"], 1, True)
+    assert runtime.actions.execute(draft["id"])["status"] == "unknown"
+    clock[0] += runtime.settings.approval_ttl_seconds
+    with pytest.raises(Conflict, match="истекло"):
+        runtime.actions.execute(draft["id"])
+    assert len(attempts) == 1
+    runtime.actions.decide(draft["id"], 1, True)
+    assert runtime.actions.execute(draft["id"])["status"] == "submitted"
+    assert attempts[0] == attempts[1]
+
+
+def test_revoked_actor_cannot_execute_saved_approval(prepared):
+    from support_agent.domain import NotFound
+
+    runtime, draft, sent = prepared
+    runtime.actions.decide(draft["id"], 1, True)
+    policy = runtime.settings.notification_policy_file
+    policy.write_text(policy.read_text() + "\ndisabled_employees: [local-operator]\n")
+    with pytest.raises(NotFound):
+        runtime.actions.execute(draft["id"])
+    assert not sent
