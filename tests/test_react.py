@@ -136,6 +136,7 @@ def test_empty_search_rephrased_and_no_extra_calls(runtime_factory):
     assert payload(model, 2)["observation"]["outcome"] == "empty_search"
     assert payload(model, 4)["observation"]["outcome"] == "sources_found"
     assert "Статус unknown" in payload(model, 4)["sources"][0]["text"]
+    assert payload(model, 4)["sources"][0]["defines_status"]
     assert "Статус unknown" in payload(model, 5)["sources"][0]["text"]
     assert details(case)["valid_assessments"] == 3
     assert details(case)["tool_calls"] == 2
