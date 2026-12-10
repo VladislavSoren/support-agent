@@ -97,6 +97,18 @@ async def test_real_mcp_discovery_search_and_preparation(runtime_factory, notifi
             assert notification_server[1] == [
                 ("/v1/notifications/from-api", "Bearer mcp-test-token"),
             ]
+            orphan = await session.call_tool(
+                "get_notification_status",
+                {"notification_id": "private-1"},
+            )
+            assert orphan.isError
+            forged_role = await session.call_tool(
+                "get_notification_status",
+                {"notification_id": "private-1", "actor_role": "specialist"},
+            )
+            assert forged_role.isError
+            assert len(notification_server[1]) == 1
+
             prepared = await session.call_tool(
                 "prepare_notification",
                 {
