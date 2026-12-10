@@ -42,7 +42,7 @@ async function refresh() {
 }
 
 const modes = {
-  workflow: "Сценарий", agent: "Выбор инструментов", plan: "Короткий план",
+  workflow: "Сценарий", agent: "Выбор инструментов", plan: "Короткий план", react: "ReAct",
   vector: "Векторный поиск", bm25: "BM25", hybrid: "Гибридный поиск",
   "hybrid+reranker": "Гибридный поиск с реранкером",
 };
@@ -68,11 +68,19 @@ function showRun(events) {
   }
   if (typeof run.total_ms === "number") parts.push(Math.round(run.total_ms) + " мс");
   $("run-profile").textContent = parts.filter(Boolean).join(" · ");
+  $("run-diagnostics").open = false;
   $("run-actions").replaceChildren();
+  const status = {ok: "выполнено", rejected: "отклонено", unavailable: "недоступно"};
+  const outcomes = {
+    empty_search: "инструкции не найдены", duplicate_call: "шаг уже выполнялся",
+    decision_mismatch: "вызов расходится с выбранным шагом",
+  };
   for (const action of run.actions || []) {
     const item = document.createElement("li");
-    const status = {ok: "выполнено", rejected: "отклонено", unavailable: "недоступно"};
-    item.textContent = actionNames[action.tool] + " · " + status[action.status];
+    const result = action.notification_status
+      || outcomes[action.outcome]
+      || (action.source_count ? "источников найдено " + action.source_count : status[action.status]);
+    item.textContent = [actionNames[action.tool], result].filter(Boolean).join(" · ");
     $("run-actions").append(item);
   }
 }
@@ -91,11 +99,23 @@ async function showCase(row) {
   $("events").textContent = JSON.stringify(row.events, null, 2);
   showRun(row.events);
   $("sources").replaceChildren();
-  row.sources.forEach((source) => {
+  const answerSources = $("answer-sources");
+  answerSources.replaceChildren();
+  row.sources.forEach((source, index) => {
     const block = document.createElement("details");
+    block.id = "case-source-" + index;
     const title = document.createElement("summary");
-    const used = row.answer.source_ids.includes(source.source_id);
+    const used = row.answer.source_ids?.includes(source.source_id);
     title.textContent = (used ? "Источник ответа: " : "Найдено поиском: ") + source.title + " · " + source.locator;
+    if (used) {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = "#" + block.id;
+      link.textContent = source.title + " · " + source.locator;
+      link.onclick = () => { block.open = true; };
+      item.append(link);
+      answerSources.append(item);
+    }
     const text = document.createElement("p");
     text.textContent = source.text;
     block.append(title, text);
@@ -110,6 +130,7 @@ async function showCase(row) {
     }
     $("sources").append(block);
   });
+  answerSources.hidden = !answerSources.childElementCount;
   $("draft-text").value = "По обращению " + row.id.slice(0, 8) + " подготовлен ответ";
   if (row.draft_ids.length) {
     showDraft(await api("/api/drafts/" + row.draft_ids.at(-1)));

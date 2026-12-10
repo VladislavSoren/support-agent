@@ -45,12 +45,13 @@
         <div class="section-head"><h2>Разбор обращения</h2><span id="case-status" class="badge"></span></div>
         <p id="case-id" class="muted"></p>
         <h3>Черновик ответа сотруднику</h3><p id="answer" class="answer"></p>
+        <ul id="answer-sources" aria-label="Источники ответа" hidden></ul>
         <h3>Данные сервиса уведомлений</h3><pre id="notification"></pre>
-        <div id="run-diagnostics" hidden>
-          <h3>Разбор и поиск</h3>
+        <details id="run-diagnostics" hidden>
+          <summary>Что проверил агент</summary>
           <p id="run-profile" class="muted"></p>
           <ol id="run-actions"></ol>
-        </div>
+        </details>
         <h3>Источники</h3><div id="sources"></div>
         <form id="clarify-form">
           <label for="clarification">Уточнение или новый идентификатор</label>
