@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, create_engine
+from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, create_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 
@@ -42,10 +42,22 @@ class Draft(Base):
     payload: Mapped[dict] = mapped_column(JSON)
     fingerprint: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(32), default="pending")
+    attempt_started_at: Mapped[float | None] = mapped_column(Float)
     recipient_area: Mapped[str | None] = mapped_column(String(64))
     request_key: Mapped[str] = mapped_column(String(80), unique=True)
     result: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class DraftApproval(Base):
+    __tablename__ = "draft_approvals"
+    draft_id: Mapped[str] = mapped_column(ForeignKey("notification_drafts.id"), primary_key=True)
+    actor_id: Mapped[str] = mapped_column(String(64))
+    version: Mapped[int] = mapped_column(Integer)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    policy_version: Mapped[str] = mapped_column(String(64))
+    approved_at: Mapped[float] = mapped_column(Float)
+    expires_at: Mapped[float] = mapped_column(Float)
 
 
 class NotificationBinding(Base):
