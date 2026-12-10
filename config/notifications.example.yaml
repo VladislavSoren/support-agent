@@ -1,0 +1,11 @@
+version: v1
+disabled_employees: []
+areas:
+  - id: client-a
+    employees: [local-operator]
+    notifications: [example-notification-a]
+    recipients: ["+79990000000"]
+  - id: client-b
+    employees: [employee-b]
+    notifications: [example-notification-b]
+    recipients: ["+79990000001"]

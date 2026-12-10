@@ -75,8 +75,15 @@ def main():
         case = api.get("/api/cases/" + case_id).json()
         assert case["notification"]["status"] in {"sent", "unknown", "failed"}
         assert case["sources"]
+        foreign = api.post(
+            "/api/cases",
+            headers={"Authorization": "Bearer local-demo-other"},
+            json={"question": "Проверь уведомление", "notification_id": case["notification_id"]},
+        )
+        assert foreign.status_code == 404
         draft = asyncio.run(prepare_via_mcp(case_id, case["notification_id"]))
         assert draft["status"] == "pending" and not draft["result"]
+        assert api.get("/api/drafts/" + draft["id"] + "/delivery").status_code == 409
         path = "/api/drafts/" + draft["id"] + "/decision"
         revised = api.patch(
             "/api/drafts/" + draft["id"],
@@ -117,6 +124,8 @@ def main():
                     "dispatcher_status": "sent",
                     "transport": "local-simulator",
                     "mcp_to_http_approval": True,
+                    "foreign_notification_denied": True,
+                    "delivery_unavailable_before_approval": True,
                 },
                 ensure_ascii=False,
                 indent=2,

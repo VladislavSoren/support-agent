@@ -6,12 +6,13 @@ DEMO_ENV_FILE ?= .env.demo.example
 BENCH_ARGS ?=
 BENCH_DIR ?= reports
 BENCH_NAME ?= evaluation
+INVENTORY_ARGS ?=
 export DEMO_ENV_FILE
 COMPOSE = docker compose -f compose.yaml
 DEMO = SUPPORT_ENV_FILE="$(DEMO_ENV_FILE)" docker compose --env-file "$(DEMO_ENV_FILE)" -f compose.yaml -f compose.demo.yaml
 .DEFAULT_GOAL := help
 
-.PHONY: help install check test test-postgres migrate ingest run mcp up down logs demo demo-check demo-down models contracts bench-dev bench-test up-reranker
+.PHONY: help install check test test-postgres migrate ingest run mcp up down logs demo demo-check demo-down models contracts bench-dev bench-test up-reranker security-model security-audit ai-inventory ai-inventory-check
 help:
 	@echo "install        - установить зафиксированные зависимости"
 	@echo "check          - форматирование, анализ и тесты без внешних API"
@@ -24,6 +25,9 @@ help:
 	@echo "demo-down      - остановить демонстрационный стенд с сохранением данных"
 	@echo "models         - явно проверить настроенные реальные модели"
 	@echo "bench-dev/test - оценить выбранный профиль на синтетическом корпусе"
+	@echo "security-model - проверить сценарии безопасности на локальной модели"
+	@echo "security-audit - прочитать журнал безопасности локально"
+	@echo "ai-inventory   - собрать реестр моделей, данных и политик"
 	@echo "up-reranker    - запустить Compose с локальным CPU-реранкером"
 
 install:
@@ -49,6 +53,12 @@ models:
 	$(UV) run --frozen support-agent check-models
 bench-dev bench-test:
 	$(UV) run --frozen $(PYTHON) scripts/benchmark.py --split $(@:bench-%=%) --output "$(BENCH_DIR)/$(BENCH_NAME)-$(@:bench-%=%).json" $(BENCH_ARGS)
+security-model:
+	$(UV) run --frozen $(PYTHON) scripts/security_eval.py
+security-audit:
+	$(UV) run --frozen support-agent security-audit
+ai-inventory ai-inventory-check:
+	$(UV) run --frozen $(PYTHON) scripts/ai_inventory.py $(if $(filter ai-inventory-check,$@),--check) $(INVENTORY_ARGS)
 contracts:
 	$(UV) run --frozen $(PYTHON) scripts/export_contract.py
 up:
