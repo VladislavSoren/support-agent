@@ -46,7 +46,7 @@ migrate:
 ingest:
 	$(UV) run --frozen support-agent ingest
 run:
-	$(UV) run --frozen uvicorn support_agent.api:app --host 127.0.0.1 --port 8090
+	$(UV) run --frozen uvicorn support_agent.api:app --host 127.0.0.1 --port 8090 --no-access-log
 mcp:
 	$(UV) run --frozen support-agent-mcp
 models:

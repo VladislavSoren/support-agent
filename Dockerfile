@@ -14,4 +14,4 @@ RUN uv sync --frozen --no-dev \
     && mkdir -p /app/data && chown -R 10001:10001 /app/data
 USER 10001:10001
 EXPOSE 8000
-CMD ["uvicorn", "support_agent.api:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "support_agent.api:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
