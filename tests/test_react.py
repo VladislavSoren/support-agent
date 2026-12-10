@@ -181,6 +181,25 @@ def test_duplicate_is_blocked_and_model_can_finish_from_available_sources(runtim
     assert details(case)["actions"][1]["status"] == "rejected"
 
 
+def test_answer_writer_cannot_change_the_assessed_outcome(runtime_factory):
+    runtime = runtime_factory()
+    conflicting = json.loads(final().content)
+    conflicting["needs_human"] = True
+    model = setup(
+        runtime,
+        [
+            assess(SEARCH, query="unknown SMS"),
+            search("unknown SMS"),
+            assess("answer", ids=[SOURCE]),
+            AIMessage(content=json.dumps(conflicting)),
+        ],
+    )
+    case = runtime.cases.create(CaseInput(question="Что значит unknown?", intent="documentation"))
+    assert model.requests[-1][2]["properties"]["needs_human"]["const"] is False
+    assert case["status"] == "escalated"
+    assert details(case)["structured_answer_valid"] is False
+
+
 @pytest.mark.parametrize(
     "script,error",
     [

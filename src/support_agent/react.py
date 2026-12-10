@@ -48,10 +48,12 @@ ACTION_PROMPT = "Call the one available tool exactly once, using the supplied ar
 REACT_ANSWER_PROMPT = (
     ANSWER_PROMPT
     + """
+На предыдущем шаге принят выбор ответить. Этот вызов только формулирует ответ и не меняет исход.
+Всегда ставь needs_human=false. Если источники не позволяют сформулировать подтверждённый ответ,
+оставь source_ids пустым, чтобы приложение передало обращение специалисту.
 В observed_status скопируй точное значение notification.status, либо null при отсутствии API.
 В text опиши только подтверждённые шаги для сотрудника. Состояние доставки сервер добавит сам.
 При unknown не трактуй результат как доставку, отказ или основание для новой отправки.
-Если вопрос о значении статуса и найденный источник его объясняет, ответь с needs_human=false.
 """
 )
 
@@ -72,6 +74,7 @@ class Assessment(BaseModel):
 
 class ReactAnswer(GroundedAnswer):
     observed_status: str | None = Field(max_length=32)
+    needs_human: Literal[False]
 
 
 class ReactRun(AgentRun):
@@ -347,7 +350,7 @@ class ReactRun(AgentRun):
         if (
             answer.observed_status != status
             or set(answer.source_ids) - self.citations
-            or (not answer.needs_human and not answer.source_ids)
+            or not answer.source_ids
         ):
             raise ValueError("invalid_sources")
         if status:
