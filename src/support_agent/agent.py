@@ -58,6 +58,9 @@ class GroundedAnswer(Answer):
 
 
 class AgentRun:
+    answer_type = GroundedAnswer
+    answer_prompt = ANSWER_PROMPT
+
     def __init__(self, settings, knowledge, tools, model, state, access, data_policy):
         self.settings = settings
         self.knowledge = knowledge
@@ -306,20 +309,25 @@ class AgentRun:
             if self.error or len(self.actions) >= self.settings.max_tool_calls:
                 break
 
-    def finalize(self):
-        schema = GroundedAnswer.model_json_schema()
+    def finalize(self, source_ids=None):
+        schema = self.answer_type.model_json_schema()
+        sources = (
+            list(self.sources.values())
+            if source_ids is None
+            else [source for key, source in self.sources.items() if key in source_ids]
+        )
         payload = evidence(
             self.state["question"],
             self.notification,
-            list(self.sources.values())[:10],
-            self.budget - estimate(ANSWER_PROMPT) - estimate(schema) - 512,
+            sources[:10],
+            self.budget - estimate(self.answer_prompt) - estimate(schema) - 512,
         )
         try:
             result = self.invoke(
-                [SystemMessage(content=ANSWER_PROMPT), HumanMessage(content=as_json(payload))],
+                [SystemMessage(content=self.answer_prompt), HumanMessage(content=as_json(payload))],
                 schema=schema,
             )
-            answer = GroundedAnswer.model_validate_json(result.content)
+            answer = self.answer_type.model_validate_json(result.content)
             self.valid_json = True
             answer.text = self.data_policy.text(answer.text)
             allowed = {row["source_id"] for row in payload["sources"]}
@@ -362,16 +370,29 @@ class AgentRun:
     def verify_answer(self, answer):
         return answer
 
+    def resolve(self):
+        self.model.check_tools(self.remaining())
+        self.collect()
+        got_status = self.state["intent"] != "investigation" or self.notification
+        if not self.error and got_status and self.sources:
+            return self.finalize()
+        if not self.error:
+            self.error = "insufficient_evidence"
+        return None
+
+    def outcome(self, answer):
+        return CaseStatus.ESCALATED if answer.needs_human else CaseStatus.ANSWERED
+
+    def fallback(self):
+        return Answer(
+            text="Не удалось собрать проверяемые сведения. Уточните вопрос или передайте специалисту",
+            needs_human=True,
+        )
+
     def run(self):
         answer = None
         try:
-            self.model.check_tools(self.remaining())
-            self.collect()
-            got_status = self.state["intent"] != "investigation" or self.notification
-            if not self.error and got_status and self.sources:
-                answer = self.finalize()
-            elif not self.error:
-                self.error = "insufficient_evidence"
+            answer = self.resolve()
         except Exception as error:
             self.error = (
                 str(error)
@@ -383,15 +404,12 @@ class AgentRun:
                 "agent_run_stopped case_id=%s error=%s", self.state["case_id"], self.error
             )
         if answer is None:
-            answer = Answer(
-                text="Не удалось собрать проверяемые сведения. Уточните вопрос или передайте специалисту",
-                needs_human=True,
-            )
+            answer = self.fallback()
         return {
-            "answer": answer.model_dump(),
+            "answer": answer.model_dump(include=set(Answer.model_fields)),
             "sources": list(self.sources.values())[:10],
             "notification": self.notification,
-            "status": CaseStatus.ESCALATED if answer.needs_human else CaseStatus.ANSWERED,
+            "status": self.outcome(answer),
             "tool_calls": len(self.actions),
             "model_calls": self.calls,
             "actions": self.actions,

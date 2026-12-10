@@ -763,7 +763,13 @@
           "investigation_mode": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "workflow",
+                  "agent",
+                  "plan",
+                  "react"
+                ]
               },
               {
                 "type": "null"

@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from support_agent.access import LOCAL_ACTOR, Actor
-from support_agent.config import Settings
+from support_agent.config import InvestigationMode, Settings
 from support_agent.domain import (
     CaseInput,
     Conflict,
@@ -38,7 +38,7 @@ class ProfileView(BaseModel):
     embeddings_provider: str
     embeddings_model: str
     search_mode: str | None = None
-    investigation_mode: str | None = None
+    investigation_mode: InvestigationMode | None = None
     reranker_enabled: bool | None = None
 
 

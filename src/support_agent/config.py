@@ -7,6 +7,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from support_agent.access import LOCAL_ACTOR, Employee
 
+InvestigationMode = Literal["workflow", "agent", "plan", "react"]
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_prefix="SUPPORT_")
@@ -39,13 +41,14 @@ class Settings(BaseSettings):
     embeddings_base_url: str = "http://127.0.0.1:11434"
     embeddings_api_key: SecretStr = SecretStr("")
     model_timeout: float = Field(default=60, gt=0, le=300)
-    investigation_mode: Literal["workflow", "agent", "plan"] = "workflow"
+    investigation_mode: InvestigationMode = "workflow"
     agent_timeout: float = Field(default=120, gt=0, le=300)
     context_tokens: int = Field(default=8192, ge=4096, le=32768)
     response_tokens: int = Field(default=1200, ge=128, le=2048)
     max_model_calls: int = Field(default=3, ge=1, le=10)
     max_graph_steps: int = Field(default=16, ge=6, le=64)
     max_tool_calls: int = Field(default=4, ge=2, le=10)
+    react_max_steps: int = Field(default=4, ge=2, le=4)
     search_mode: Literal["vector", "bm25", "hybrid"] = "vector"
     search_candidates: int = Field(default=16, ge=10, le=50)
     rrf_k: int = Field(default=60, ge=1, le=100)
@@ -102,6 +105,8 @@ class Settings(BaseSettings):
                 raise ValueError("Агенту нужны отдельные вызовы инструментов и ответа")
         if self.investigation_mode == "plan" and self.max_tool_calls < 3:
             raise ValueError("Для плана нужны чтение статуса и два поиска")
+        if self.investigation_mode == "react" and self.max_model_calls < 6:
+            raise ValueError("Для ReAct установите SUPPORT_MAX_MODEL_CALLS не ниже 6")
         if self.response_tokens > self.context_tokens // 2:
             raise ValueError("Резерв ответа должен помещаться в половину контекста")
         if self.chunk_overlap >= self.chunk_size:
