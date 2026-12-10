@@ -8,17 +8,22 @@ from support_agent.domain import CaseInput, MessageInput, NotFound
 
 
 class CaseService:
-    def __init__(self, sessions, workflow, locks, max_graph_steps, access, data_policy):
+    def __init__(self, sessions, workflow, locks, max_graph_steps, access, data_policy, budget):
         self.sessions = sessions
         self.workflow = workflow
         self.locks = locks
         self.max_graph_steps = max_graph_steps
         self.access = access
         self.data_policy = data_policy
+        self.budget = budget
 
     def create(self, payload: CaseInput, *, actor: Actor = LOCAL_ACTOR):
+        with self.budget.admit(actor):
+            return self._create(payload, actor)
+
+    def _create(self, payload, actor):
         with self.sessions.begin() as db:
-            self.access.require_active(actor)
+            policy = self.access.require_active(actor)
             if payload.notification_id:
                 self.access.require_notification(db, payload.notification_id, actor)
             row = Case(
@@ -32,24 +37,35 @@ class CaseService:
             db.add(row)
             db.flush()
             case_id = row.id
+            self.access.record(
+                actor, "case", case_id, "case_create", "allow", "scope_verified", policy, db=db
+            )
             db.add(Event(case_id=case_id, kind="case_created", details={}))
-        return self.run(case_id, actor=actor)
+        return self._run(case_id, actor)
 
     def message(self, case_id: str, payload: MessageInput, *, actor: Actor = LOCAL_ACTOR):
+        with self.budget.admit(actor):
+            return self._message(case_id, payload, actor)
+
+    def _message(self, case_id, payload, actor):
         with self.locks.acquire("case:" + case_id):
             with self.sessions.begin() as db:
                 row = self.access.require_case(db, db.get(Case, case_id), actor)
-                row.question = (
-                    row.question + "\nУточнение: " + self.data_policy.text(payload.text)
-                )[-8000:]
                 if payload.notification_id and row.notification_id != payload.notification_id:
                     self.access.require_notification(db, payload.notification_id, actor)
                     row.notification_id = payload.notification_id
                     row.answer, row.sources, row.notification = {}, [], {}
                     row.status = "open"
-        return self.run(case_id, actor=actor)
+                row.question = (
+                    row.question + "\nУточнение: " + self.data_policy.text(payload.text)
+                )[-8000:]
+        return self._run(case_id, actor)
 
     def run(self, case_id, *, actor: Actor = LOCAL_ACTOR):
+        with self.budget.admit(actor):
+            return self._run(case_id, actor)
+
+    def _run(self, case_id, actor):
         with self.locks.acquire("case:" + case_id):
             with self.sessions() as db:
                 row = self.access.require_case(db, db.get(Case, case_id), actor)

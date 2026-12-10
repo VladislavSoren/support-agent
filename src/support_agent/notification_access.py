@@ -46,6 +46,20 @@ class NotificationAccess:
         self.client = client
         self.settings = settings
         self.data_policy = None
+        self.audit = None
+
+    def record(self, actor, kind, object_id, action, decision, reason, policy, *, db=None):
+        if self.audit:
+            self.audit.record(
+                actor.id,
+                kind,
+                object_id,
+                action,
+                decision,
+                reason,
+                policy.version,
+                db=db,
+            )
 
     def policy(self):
         path = self.settings.notification_policy_file
@@ -59,6 +73,7 @@ class NotificationAccess:
     def require_active(self, actor: Actor, policy=None):
         policy = policy or self.policy()
         if actor.id in policy.disabled_employees:
+            self.record(actor, "actor", actor.id, "authorize", "deny", "employee_disabled", policy)
             raise NotFound("Объект не найден")
         return policy
 
@@ -73,10 +88,21 @@ class NotificationAccess:
 
     def require_notification(self, db, notification_id, actor, policy=None):
         policy = self.require_active(actor, policy)
-        if self.data_policy and self.data_policy.text(notification_id) != notification_id:
-            raise NotFound("Уведомление не найдено")
         area_id = self._area(db, notification_id, policy)
-        if not any(area.id == area_id and actor.id in area.employees for area in policy.areas):
+        safe_id = not self.data_policy or self.data_policy.text(notification_id) == notification_id
+        allowed = safe_id and any(
+            area.id == area_id and actor.id in area.employees for area in policy.areas
+        )
+        if not allowed:
+            self.record(
+                actor,
+                "notification",
+                notification_id,
+                "notification_access",
+                "deny",
+                "scope_denied",
+                policy,
+            )
             raise NotFound("Уведомление не найдено")
         return area_id
 
@@ -98,12 +124,18 @@ class NotificationAccess:
             None,
         )
         if area is None:
+            self.record(
+                actor, "recipient", None, "recipient_access", "deny", "scope_denied", policy
+            )
             raise NotFound("Получатель не найден в доступной группе")
         return area
 
     def bind_confirmed(self, db, notification_id, area_id):
         existing = db.get(NotificationBinding, notification_id)
-        configured = self._area(db, notification_id, self.policy())
+        configured = next(
+            (area.id for area in self.policy().areas if notification_id in area.notifications),
+            None,
+        )
         if (existing and existing.area != area_id) or (configured and configured != area_id):
             raise Conflict("Не удалось установить принадлежность уведомления")
         if existing is None:
@@ -115,7 +147,17 @@ class NotificationAccess:
                 case = self.require_case(db, db.get(Case, case_id), actor)
                 if case.notification_id != notification_id:
                     raise NotFound("Уведомление не найдено")
-            self.require_notification(db, notification_id, actor)
+            policy = self.policy()
+            self.require_notification(db, notification_id, actor, policy)
+        self.record(
+            actor,
+            "notification",
+            notification_id,
+            "notification_read",
+            "allow",
+            "scope_verified",
+            policy,
+        )
         result = self.client.get(notification_id)
         if result["notification_id"] != notification_id:
             raise DependencyUnavailable("API уведомлений вернул несогласованные данные")

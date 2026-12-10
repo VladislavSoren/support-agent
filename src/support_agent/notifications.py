@@ -18,7 +18,7 @@ class DeliveryAttempt(BaseModel):
 
 class NotificationResult(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    notification_id: str
+    notification_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
     status: str
     reason: str | None = None
     provider: str | None = None

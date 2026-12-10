@@ -5,6 +5,8 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from sqlalchemy import text
 
 from support_agent.actions import ActionService
+from support_agent.audit import SecurityAudit
+from support_agent.budget import RunBudget
 from support_agent.config import Settings
 from support_agent.data_policy import DataPolicy
 from support_agent.db import make_database
@@ -48,6 +50,9 @@ class Runtime:
         )
         self.notification_access = NotificationAccess(self.sessions, self.notifications, settings)
         self.notification_access.data_policy = self.data_policy
+        self.audit = SecurityAudit(self.sessions)
+        self.notification_access.audit = self.audit
+        self.budget = RunBudget(settings, self.sessions, self.locks, self.notification_access)
         self.actions = ActionService(self.sessions, self.notifications, self.notification_access)
 
     def __enter__(self):
@@ -83,6 +88,7 @@ class Runtime:
                 self.settings.max_graph_steps,
                 self.notification_access,
                 self.data_policy,
+                self.budget,
             )
             return self
         except BaseException:
@@ -98,7 +104,7 @@ class Runtime:
         with self.engine.connect() as db:
             db.execute(text("SELECT 1 FROM support_cases LIMIT 1"))
             revision = db.execute(text("SELECT version_num FROM alembic_version")).scalar()
-            if revision != "0004":
+            if revision != "0005":
                 raise RuntimeError("Схема приложения требует миграции")
         return {
             "status": "ready",

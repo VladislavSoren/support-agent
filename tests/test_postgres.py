@@ -145,3 +145,47 @@ def test_postgres_search_uses_consistent_generation_during_reindex(
         assert hit["source_id"] == "instructions:delivery.md"
         assert hit["index_generation"] == generation
         assert new_generation != generation
+
+
+def test_postgres_expired_approval_across_runtimes(pg_settings, runtime_factory):
+    from support_agent.domain import Conflict
+
+    sends = []
+
+    def handler(request):
+        sends.append(request.headers["Idempotency-Key"])
+        return httpx.Response(
+            202, json={"notification_id": "fixture-pg-delivery", "status": "queued"}
+        )
+
+    transport = httpx.MockTransport(handler)
+    first = runtime_factory(settings=pg_settings, transport=transport)
+    second = runtime_factory(settings=pg_settings, transport=transport)
+    first.actions.clock = lambda: 100.0
+    second.actions.clock = lambda: 100.0 + pg_settings.approval_ttl_seconds
+    case = first.cases.create(CaseInput(question="Подготовить SMS"))
+    draft = first.actions.prepare(case["id"], "+79991234567", "Синтетический ответ")
+    first.actions.decide(draft["id"], 1, True)
+    with pytest.raises(Conflict, match="истекло"):
+        second.actions.execute(draft["id"])
+    assert not sends
+    assert any(event["reason"] == "stale_approval" for event in second.audit.recent())
+    second.actions.decide(draft["id"], 1, True)
+    assert second.actions.execute(draft["id"])["status"] == "submitted"
+    assert second.actions.execute(draft["id"])["status"] == "submitted"
+    assert len(sends) == 1
+
+
+def test_postgres_run_slots_are_shared(pg_settings, runtime_factory):
+    from support_agent.access import LOCAL_ACTOR
+    from support_agent.domain import ResourceLimit
+
+    pg_settings.actor_parallelism = 1
+    first = runtime_factory(settings=pg_settings)
+    second = runtime_factory(settings=pg_settings)
+    with first.budget.admit(LOCAL_ACTOR):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(second.cases.create, CaseInput(question="Новый вопрос"))
+            with pytest.raises(ResourceLimit):
+                pending.result(timeout=10)
+    assert second.cases.create(CaseInput(question="Следующий вопрос"))["status"] == "needs_input"

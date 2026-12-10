@@ -1,6 +1,5 @@
 import logging
 import secrets
-import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -22,8 +21,10 @@ from support_agent.domain import (
     DraftInput,
     MessageInput,
     NotFound,
+    ResourceLimit,
     SourceHit,
 )
+from support_agent.http_boundary import RequestBoundary
 from support_agent.runtime import Runtime
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,12 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
                 *((employee.actor, employee.token) for employee in settings.employees),
             ]
             for actor, token in candidates:
+                if not settings.demo_mode and token.get_secret_value() in {
+                    "local-development-change-me",
+                    "local-demo-operator",
+                    "local-demo-other",
+                }:
+                    continue
                 if secrets.compare_digest(
                     credentials.credentials.encode("utf-8"),
                     token.get_secret_value().encode("utf-8"),
@@ -96,31 +103,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     protected = Depends(authorize)
 
-    @app.middleware("http")
-    async def request_context(request: Request, call_next):
-        correlation_id = str(uuid.uuid4())
-        request.state.correlation_id = correlation_id
-        try:
-            content_length = int(request.headers.get("content-length", "0"))
-        except ValueError:
-            return JSONResponse({"detail": "Некорректная длина запроса"}, status_code=400)
-        if content_length < 0:
-            return JSONResponse({"detail": "Некорректная длина запроса"}, status_code=400)
-        if content_length > 65536:
-            return JSONResponse({"detail": "Слишком большой запрос"}, status_code=413)
-        try:
-            response = await call_next(request)
-        except Exception as error:
-            logger.warning("request_failed id=%s type=%s", correlation_id, type(error).__name__)
-            response = JSONResponse({"detail": "Операция временно недоступна"}, status_code=500)
-        response.headers["X-Request-ID"] = correlation_id
-        logger.info(
-            "request id=%s method=%s status=%s",
-            correlation_id,
-            request.method,
-            response.status_code,
-        )
-        return response
+    app.add_middleware(RequestBoundary, limit=settings.http_body_limit)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, error):
@@ -128,14 +111,18 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     @app.exception_handler(DomainError)
     async def domain_error(request, error):
-        status = (
-            404
-            if isinstance(error, NotFound)
-            else (
-                409
-                if isinstance(error, Conflict)
-                else (503 if isinstance(error, DependencyUnavailable) else 400)
-            )
+        status = next(
+            (
+                code
+                for kind, code in (
+                    (NotFound, 404),
+                    (Conflict, 409),
+                    (DependencyUnavailable, 503),
+                    (ResourceLimit, 429),
+                )
+                if isinstance(error, kind)
+            ),
+            400,
         )
         return JSONResponse({"detail": str(error)}, status_code=status)
 
@@ -195,7 +182,9 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     @app.get("/api/drafts/{draft_id}/delivery")
     def delivery(draft_id: str, request: Request, actor: Actor = protected):
-        return request.app.state.runtime.actions.delivery(draft_id, actor=actor)
+        runtime = request.app.state.runtime
+        with runtime.budget.admit(actor):
+            return runtime.actions.delivery(draft_id, actor=actor)
 
     @app.patch("/api/drafts/{draft_id}")
     def edit(draft_id: str, payload: DraftEdit, request: Request, actor: Actor = protected):
@@ -208,12 +197,11 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     @app.post("/api/drafts/{draft_id}/decision")
     def decide(draft_id: str, payload: DecisionInput, request: Request, actor: Actor = protected):
-        return request.app.state.runtime.approvals.decide(
-            draft_id,
-            payload.version,
-            payload.approved,
-            actor=actor,
-        )
+        runtime = request.app.state.runtime
+        with runtime.budget.admit(actor):
+            return runtime.approvals.decide(
+                draft_id, payload.version, payload.approved, actor=actor
+            )
 
     @app.get("/")
     def index():

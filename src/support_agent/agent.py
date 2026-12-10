@@ -94,6 +94,7 @@ class AgentRun:
         return self.settings.context_tokens - self.settings.response_tokens - 512
 
     def invoke(self, messages, *, tools=None, schema=None):
+        self.access.require_active(self.actor)
         cost = message_cost(messages) + estimate(tools or schema or {})
         if self.remaining() <= 0:
             raise RuntimeError("deadline")
@@ -128,7 +129,17 @@ class AgentRun:
             if self.remaining() <= 0:
                 self.error = "deadline"
                 return {"error": "deadline"}
+            policy = self.access.require_active(self.actor)
             if name not in permitted:
+                self.access.record(
+                    self.actor,
+                    "case",
+                    self.state["case_id"],
+                    "agent_tool",
+                    "deny",
+                    "unknown_tool",
+                    policy,
+                )
                 return {"error": "unknown_tool"}
             if not isinstance(args, dict) or estimate(args) > 4096:
                 return {"error": "invalid_arguments"}
@@ -136,6 +147,15 @@ class AgentRun:
             if name == "get_notification_status":
                 value = arguments["notification_id"]
                 if value != self.state["notification_id"]:
+                    self.access.record(
+                        self.actor,
+                        "case",
+                        self.state["case_id"],
+                        "agent_tool",
+                        "deny",
+                        "scope_denied",
+                        policy,
+                    )
                     return {"error": "notification_id_out_of_scope"}
             else:
                 value = " ".join(arguments["query"].casefold().split())

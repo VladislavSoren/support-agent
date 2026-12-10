@@ -204,6 +204,16 @@ class ActionService:
                     )
                 elif current:
                     db.delete(current)
+                self.access.record(
+                    actor,
+                    "draft",
+                    draft_id,
+                    "approval",
+                    "allow",
+                    "approved" if approved else "rejected",
+                    policy,
+                    db=db,
+                )
                 if row.status != "unknown":
                     row.status = "approved" if approved else "rejected"
                 db.add(
@@ -254,6 +264,15 @@ class ActionService:
                     raise Conflict("Подтверждение отсутствует или истекло")
                 policy = self.access.require_active(actor)
                 if not self._matches(approval, row, actor, policy, instant):
+                    self.access.record(
+                        actor,
+                        "draft",
+                        draft_id,
+                        "execute",
+                        "deny",
+                        "stale_approval",
+                        policy,
+                    )
                     raise Conflict("Подтверждение отсутствует или истекло")
                 self._require_draft(db, row, actor)
                 case = db.get(Case, row.case_id)
@@ -263,6 +282,9 @@ class ActionService:
                 row.recipient_area = area
                 if row.attempt_started_at is None:
                     row.attempt_started_at = instant
+                self.access.record(
+                    actor, "draft", draft_id, "execute", "allow", "approval_current", policy, db=db
+                )
                 payload, key, case_id = dict(row.payload), row.request_key, row.case_id
             # No DB transaction spans the external call. Crash recovery reuses the same key.
             try:

@@ -12,6 +12,10 @@ class NotFound(DomainError):
     pass
 
 
+class ResourceLimit(DomainError):
+    pass
+
+
 class Conflict(DomainError):
     pass
 

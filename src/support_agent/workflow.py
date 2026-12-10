@@ -131,6 +131,7 @@ class InvestigationWorkflow:
             query += " " + notification["status"] + " " + (notification.get("reason") or "")
         try:
             actor = Actor(state.get("actor_id", LOCAL_ACTOR.id), state.get("actor_role", "support"))
+            self.access.require_active(actor)
             started = perf_counter()
             result = self.knowledge.retrieve(query[:4000], self.settings.search_limit, actor=actor)
             return {
@@ -179,6 +180,7 @@ class InvestigationWorkflow:
                 "status": CaseStatus.ESCALATED,
             }
         try:
+            self.access.require_active(Actor(state["actor_id"], state["actor_role"]))
             budget = (
                 self.settings.context_tokens
                 - self.settings.response_tokens

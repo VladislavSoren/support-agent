@@ -69,7 +69,9 @@ def seed_demo(runtime):
 
 def run():
     parser = argparse.ArgumentParser(description="Support Agent")
-    parser.add_argument("command", choices=["migrate", "ingest", "seed-demo", "check-models"])
+    parser.add_argument(
+        "command", choices=["migrate", "ingest", "seed-demo", "check-models", "security-audit"]
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING)
     if args.command == "migrate":
@@ -80,6 +82,8 @@ def run():
             result = runtime.knowledge.ingest()
         elif args.command == "seed-demo":
             result = seed_demo(runtime)
+        elif args.command == "security-audit":
+            result = runtime.audit.recent()
         else:
             if "demo" in (
                 runtime.settings.chat_provider,
