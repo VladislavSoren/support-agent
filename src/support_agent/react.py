@@ -331,6 +331,16 @@ class ReactRun(AgentRun):
             answer.text = f"{STATUS_EXPLANATIONS[status]}. {answer.text}"
         return answer
 
+    def answer_schema(self, sources):
+        schema = super().answer_schema(sources)
+        fields = schema["properties"]
+        fields["source_ids"]["items"]["enum"] = [source["source_id"] for source in sources]
+        status = self.notification.get("status")
+        fields["observed_status"] = (
+            {"type": "string", "enum": [status]} if status else {"type": "null"}
+        )
+        return schema
+
     def outcome(self, answer):
         return CaseStatus.NEEDS_INPUT if self.clarify else super().outcome(answer)
 

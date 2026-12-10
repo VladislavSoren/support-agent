@@ -309,10 +309,13 @@ class AgentRun:
             if self.error or len(self.actions) >= self.settings.max_tool_calls:
                 break
 
+    def answer_schema(self, sources):
+        return self.answer_type.model_json_schema()
+
     def finalize(self, sources=None):
-        schema = self.answer_type.model_json_schema()
         if sources is None:
             sources = list(self.sources.values())
+        schema = self.answer_schema(sources[:10])
         payload = evidence(
             self.state["question"],
             self.notification,
