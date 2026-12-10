@@ -131,7 +131,9 @@ function showDraft(draft) {
     ? JSON.stringify(draft.result, null, 2) : "";
   $("approve").disabled = !["pending", "unknown", "approved"].includes(draft.status);
   $("reject").disabled = draft.status !== "pending";
-  $("delivery").disabled = draft.status !== "submitted";
+  $("approve").textContent = draft.status === "unknown"
+    ? "Подтвердить повтор запроса" : "Подтвердить отправку";
+  $("delivery").disabled = !draft.result?.notification_id;
   $("phone").value = draft.payload.phone;
   $("strategy").value = draft.payload.strategy;
   $("draft-text").value = draft.payload.text;

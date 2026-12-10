@@ -61,3 +61,22 @@ def test_rate_window_and_slots_shared_between_runtimes(runtime_factory):
     assert {event["reason"] for event in actors} >= {"concurrency_limit", "rate_limit"}
     first.budget.clock = lambda: 120
     assert first.cases.create(CaseInput(question="Следующее окно"))["status"] == "needs_input"
+
+
+async def test_invalid_request_does_not_echo_input(runtime_factory):
+    runtime = runtime_factory()
+    token = runtime.settings.api_token.get_secret_value()
+    app = create_app(runtime.settings, runtime)
+    secret = "SYNTH_SECRET_do_not_echo"
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            result = await client.post(
+                "/api/cases",
+                json={"question": "Вопрос", "intent": secret},
+                headers={"Authorization": "Bearer " + token},
+            )
+    assert result.status_code == 422
+    assert secret not in result.text
+    assert "msg" in result.json()["detail"][0]

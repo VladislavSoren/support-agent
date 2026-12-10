@@ -107,7 +107,14 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, error):
-        return JSONResponse({"detail": "Некорректные поля запроса"}, status_code=422)
+        return JSONResponse(
+            {
+                "detail": [
+                    {"loc": ["body"], "msg": "Некорректные поля запроса", "type": "value_error"}
+                ]
+            },
+            status_code=422,
+        )
 
     @app.exception_handler(DomainError)
     async def domain_error(request, error):
