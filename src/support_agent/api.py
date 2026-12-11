@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from support_agent.access import LOCAL_ACTOR, Actor
 from support_agent.config import InvestigationMode, Settings
@@ -160,8 +160,22 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         }
 
     @app.get("/api/cases")
-    def cases(request: Request, actor: Actor = protected):
-        return request.app.state.runtime.cases.list(actor=actor)
+    def cases(
+        request: Request,
+        actor: Actor = protected,
+        mode: InvestigationMode | None = None,
+        completed_from: AwareDatetime | None = None,
+        completed_to: AwareDatetime | None = None,
+    ):
+        if (
+            completed_from is not None
+            and completed_to is not None
+            and completed_from > completed_to
+        ):
+            raise HTTPException(422, "Начало периода должно быть раньше окончания")
+        return request.app.state.runtime.cases.list(
+            actor=actor, mode=mode, completed_from=completed_from, completed_to=completed_to
+        )
 
     @app.post(
         "/api/cases", status_code=201, response_model=CaseView, response_model_exclude_unset=True

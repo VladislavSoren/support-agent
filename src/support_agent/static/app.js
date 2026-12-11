@@ -30,8 +30,15 @@ async function guarded(action) {
 }
 
 async function refresh() {
-  const rows = await api("/api/cases");
+  const filters = new URLSearchParams();
+  if ($("history-mode").value) filters.set("mode", $("history-mode").value);
+  for (const bound of ["from", "to"]) {
+    const value = $("history-" + bound).value;
+    if (value) filters.set("completed_" + bound, new Date(value).toISOString());
+  }
+  const rows = await api("/api/cases" + (filters.size ? "?" + filters : ""));
   $("history").replaceChildren();
+  if (!rows.length) $("history").textContent = "Обращений не найдено";
   rows.forEach((row) => {
     const button = document.createElement("button");
     button.className = "history-item";
@@ -182,6 +189,26 @@ $("connect").onclick = () => guarded(async () => {
   await refresh();
 });
 $("refresh").onclick = () => guarded(refresh);
+const dashboardFilters = new URLSearchParams(window.location.search);
+const dashboardMode = dashboardFilters.get("var-mode");
+if (["workflow", "agent", "plan", "react"].includes(dashboardMode)) $("history-mode").value = dashboardMode;
+for (const bound of ["from", "to"]) {
+  const value = dashboardFilters.get(bound);
+  if (value && /^\d{1,13}$/.test(value)) {
+    const date = new Date(Number(value));
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+    $("history-" + bound).value = local.toISOString().slice(0, 19);
+  }
+}
+$("history-filters").open = Boolean($("history-mode").value || $("history-from").value || $("history-to").value);
+$("history-form").onsubmit = (event) => {
+  event.preventDefault();
+  guarded(refresh);
+};
+$("clear-history-filters").onclick = () => {
+  for (const id of ["history-mode", "history-from", "history-to"]) $(id).value = "";
+  guarded(refresh);
+};
 $("question-form").onsubmit = (event) => {
   event.preventDefault();
   guarded(async () => {

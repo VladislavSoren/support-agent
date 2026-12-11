@@ -22,6 +22,25 @@
     <aside>
       <h2>Обращения</h2>
       <button id="refresh" class="secondary" type="button">Обновить список</button>
+      <details id="history-filters">
+        <summary>Фильтр разборов</summary>
+        <form id="history-form">
+          <label for="history-mode">Режим</label>
+          <select id="history-mode">
+            <option value="">Все</option>
+            <option value="workflow">Сценарий</option>
+            <option value="agent">Выбор инструментов</option>
+            <option value="plan">Короткий план</option>
+            <option value="react">ReAct</option>
+          </select>
+          <label for="history-from">Начало периода</label>
+          <input id="history-from" type="datetime-local" step="1">
+          <label for="history-to">Конец периода</label>
+          <input id="history-to" type="datetime-local" step="1">
+          <button type="submit" class="secondary">Показать обращения</button>
+          <button id="clear-history-filters" type="button" class="secondary">Сбросить</button>
+        </form>
+      </details>
       <nav id="history" aria-label="История обращений"></nav>
     </aside>
     <main>

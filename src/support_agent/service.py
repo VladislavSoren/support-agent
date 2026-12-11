@@ -1,3 +1,4 @@
+from datetime import UTC
 from time import perf_counter
 
 from sqlalchemy import select
@@ -167,16 +168,27 @@ class CaseService:
                 ],
             }
 
-    def list(self, *, actor: Actor = LOCAL_ACTOR):
+    def list(
+        self, *, actor: Actor = LOCAL_ACTOR, mode=None, completed_from=None, completed_to=None
+    ):
         with self.sessions() as db:
             rows = []
             self.access.require_active(actor)
-            for row in db.scalars(
-                select(Case)
-                .where(Case.owner_id == actor.id, Case.access_role.in_(("support", actor.role)))
-                .order_by(Case.created_at.desc())
-                .limit(100)
-            ):
+            query = select(Case).where(
+                Case.owner_id == actor.id, Case.access_role.in_(("support", actor.role))
+            )
+            if mode or completed_from or completed_to:
+                event = select(Event.id).where(
+                    Event.case_id == Case.id, Event.kind == "investigation_completed"
+                )
+                if mode:
+                    event = event.where(Event.details["mode"].as_string() == mode)
+                if completed_from:
+                    event = event.where(Event.created_at >= completed_from.astimezone(UTC))
+                if completed_to:
+                    event = event.where(Event.created_at <= completed_to.astimezone(UTC))
+                query = query.where(event.exists())
+            for row in db.scalars(query.order_by(Case.created_at.desc()).limit(100)):
                 try:
                     self.access.require_case(db, row, actor)
                 except NotFound:

@@ -12,6 +12,16 @@
   "tags": [
     "support-agent"
   ],
+  "links": [
+    {
+      "title": "Открыть обращения",
+      "type": "link",
+      "url": "http://127.0.0.1:8090/?from=${__from}&to=${__to}",
+      "includeVars": true,
+      "targetBlank": true,
+      "keepTime": false
+    }
+  ],
   "templating": {
     "list": [
       {
@@ -21,14 +31,10 @@
         "query": "workflow,agent,plan,react",
         "includeAll": true,
         "allValue": ".*",
-        "multi": true,
+        "multi": false,
         "current": {
-          "text": [
-            "All"
-          ],
-          "value": [
-            "$__all"
-          ]
+          "text": "All",
+          "value": "$__all"
         }
       }
     ]

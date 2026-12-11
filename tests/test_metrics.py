@@ -1,11 +1,16 @@
 import json
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from prometheus_client.parser import text_string_to_metric_families
+from sqlalchemy import select
 
+from support_agent.access import Actor
 from support_agent.api import create_app
+from support_agent.db import Event
+from support_agent.domain import CaseInput
 from support_agent.metrics import InvestigationMetrics
 
 
@@ -89,3 +94,34 @@ def test_dependency_failure_has_fixed_reason_without_details(runtime_factory):
         )
         == 1
     )
+
+
+def test_case_history_filters_completed_runs_and_respects_ownership(runtime_factory):
+    runtime = runtime_factory()
+    request = CaseInput(question="Где уведомление?")
+    old = runtime.cases.create(request)
+    current = runtime.cases.create(request)
+    runtime.cases.create(request, actor=Actor("another-employee", "support"))
+    boundary = datetime.now(UTC) - timedelta(hours=1)
+    earlier = boundary - timedelta(days=1)
+    with runtime.sessions.begin() as db:
+        event = db.scalar(
+            select(Event).where(Event.case_id == old["id"], Event.kind == "investigation_completed")
+        )
+        event.created_at = earlier
+    with TestClient(create_app(runtime.settings, runtime)) as client:
+        headers = {"Authorization": "Bearer local-development-change-me"}
+        params = {"mode": "workflow", "completed_from": boundary.astimezone().isoformat()}
+        filtered = (
+            client.get("/api/cases", params=params, headers=headers).raise_for_status().json()
+        )
+        assert [case["id"] for case in filtered] == [current["id"]]
+        assert client.get("/api/cases", params={"mode": "react"}, headers=headers).json() == []
+        assert (
+            client.get(
+                "/api/cases",
+                params={**params, "completed_to": earlier.isoformat()},
+                headers=headers,
+            ).status_code
+            == 422
+        )
