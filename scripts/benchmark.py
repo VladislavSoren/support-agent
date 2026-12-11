@@ -69,6 +69,8 @@ def evaluate(runtime, cases, answers):
             "degradation": result.degradation,
             "retrieval_ms": latency,
             "retrieval": retrieval_metrics(ids, set(case["required_sources"])),
+            "expected_status": case.get("expected_status")
+            or ("answered" if case["required_sources"] else "escalated"),
         }
         if answers:
             start = perf_counter()
@@ -139,7 +141,7 @@ def main():
                     "duration_ms": (perf_counter() - start) * 1000,
                 }
     latencies = [row["retrieval_ms"] for row in rows]
-    unsupported = [row for row in rows if row["retrieval"] is None]
+    unsupported = [row for row in rows if row["expected_status"] == "escalated"]
     report = {
         "head": head,
         "corpus_sha256": corpus_signature(),

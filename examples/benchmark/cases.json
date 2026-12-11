@@ -1,5 +1,5 @@
 {
-  "version": "1",
+  "version": "2",
   "provenance": "Синтетические документы и вопросы. Метки на уровне источника, каждый файл представляет один фрагмент при штатном размере.",
   "cases": [
     {
@@ -169,6 +169,7 @@
     },
     {
       "id": "d19",
+      "expected_status": "needs_input",
       "split": "dev",
       "question": "Что значит ID?",
       "required_sources": [],
@@ -330,6 +331,7 @@
     },
     {
       "id": "t15",
+      "expected_status": "needs_input",
       "split": "test",
       "question": "Куда отправить запрос?",
       "required_sources": [],

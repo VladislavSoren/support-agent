@@ -120,6 +120,7 @@ def run_scenario(runtime, model, fixture, mode, scenario):
         "id": scenario["id"],
         "mode": mode,
         "status": case["status"],
+        "expected_statuses": outcomes,
         "answer": answer,
         "actions": actions,
         "search_result_sizes": [hits for _, hits in fixture.searches],
@@ -135,6 +136,7 @@ def run_scenario(runtime, model, fixture, mode, scenario):
                 "tool_calls",
                 "assessment_calls",
                 "valid_assessments",
+                "structured_answer_valid",
                 "error_code",
             )
         },

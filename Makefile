@@ -8,12 +8,13 @@ BENCH_DIR ?= reports
 BENCH_NAME ?= evaluation
 INVENTORY_ARGS ?=
 REACT_ARGS ?=
+METRICS_REPORT_ARGS ?=
 export DEMO_ENV_FILE
 COMPOSE = docker compose -f compose.yaml
 DEMO = SUPPORT_ENV_FILE="$(DEMO_ENV_FILE)" docker compose --env-file "$(DEMO_ENV_FILE)" -f compose.yaml -f compose.demo.yaml
 .DEFAULT_GOAL := help
 
-.PHONY: help install check test test-postgres migrate ingest run mcp up down logs demo demo-check demo-down models contracts bench-dev bench-test up-reranker security-model security-audit ai-inventory ai-inventory-check react-model
+.PHONY: help install check test test-postgres migrate ingest run mcp up down logs demo demo-check demo-down models contracts bench-dev bench-test up-reranker security-model security-audit ai-inventory ai-inventory-check react-model metrics-report
 help:
 	@echo "install        - установить зафиксированные зависимости"
 	@echo "check          - форматирование, анализ и тесты без внешних API"
@@ -27,6 +28,7 @@ help:
 	@echo "models         - явно проверить настроенные реальные модели"
 	@echo "bench-dev/test - оценить выбранный профиль на синтетическом корпусе"
 	@echo "react-model    - сравнить ReAct и agent на локальной модели"
+	@echo "metrics-report - собрать отчёт из результатов контрольных прогонов"
 	@echo "security-model - проверить сценарии безопасности на локальной модели"
 	@echo "security-audit - прочитать журнал безопасности локально"
 	@echo "ai-inventory   - собрать реестр моделей, данных и политик"
@@ -59,6 +61,8 @@ security-model:
 	$(UV) run --frozen $(PYTHON) scripts/security_eval.py
 react-model:
 	$(UV) run --frozen $(PYTHON) scripts/react_eval.py $(REACT_ARGS)
+metrics-report:
+	$(UV) run --frozen $(PYTHON) scripts/metrics_report.py $(METRICS_REPORT_ARGS)
 security-audit:
 	$(UV) run --frozen support-agent security-audit
 ai-inventory ai-inventory-check:
