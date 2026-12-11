@@ -195,15 +195,33 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def check_baseline(run, baseline):
+    keys = ("corpus_sha256", "split", "search_mode")
+    if any(run[key] != baseline[key] for key in keys):
+        raise ValueError("Контрольный порог рассчитан для другого корпуса, набора или режима")
+    scored = [row["retrieval"] for row in run["questions"] if row["retrieval"] is not None]
+    if len(scored) != baseline["scored_questions"]:
+        raise ValueError("Изменилось число размеченных вопросов для контрольного порога")
+    if any(row["degradation"] for row in run["questions"]):
+        raise ValueError("Поиск работал в режиме деградации")
+    for metric, minimum in baseline["minimum_counts"].items():
+        actual = sum(row[metric] == 1 for row in scored)
+        if actual < minimum:
+            raise ValueError(f"{metric}: {actual}/{len(scored)}, минимум {minimum}/{len(scored)}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--benchmark", type=Path, action="append", default=[])
     parser.add_argument("--react", type=Path, action="append", default=[])
     parser.add_argument("--reviews", type=Path)
+    parser.add_argument("--baseline", type=Path)
     parser.add_argument("--output", type=Path, default=Path("reports/metrics/summary.md"))
     args = parser.parse_args()
     if not (args.benchmark or args.react):
         parser.error("Укажите отчёт --benchmark или --react")
+    if args.baseline and len(args.benchmark) != 1:
+        parser.error("Для --baseline укажите один поисковый отчёт --benchmark")
     try:
         benchmarks = [(path, read_json(path)) for path in args.benchmark]
         evaluations = [(path, read_json(path)) for path in args.react]
@@ -225,6 +243,8 @@ def main():
             lines += model_rows(runs, reviews)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if args.baseline:
+            check_baseline(benchmarks[0][1], read_json(args.baseline))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         parser.error(str(error))
     print(args.output)

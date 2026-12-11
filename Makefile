@@ -73,7 +73,7 @@ metrics-down:
 	$(METRICS) down
 metrics-check:
 	SUPPORT_SEARCH_MODE=bm25 $(MAKE) bench-dev BENCH_NAME=metrics-smoke BENCH_DIR=reports/metrics BENCH_ARGS=--lexical-only
-	$(MAKE) metrics-report METRICS_REPORT_ARGS='--benchmark reports/metrics/metrics-smoke-dev.json --output reports/metrics/smoke.md'
+	$(MAKE) metrics-report METRICS_REPORT_ARGS='--benchmark reports/metrics/metrics-smoke-dev.json --baseline examples/benchmark/bm25-dev-baseline.json --output reports/metrics/smoke.md'
 security-audit:
 	$(UV) run --frozen support-agent security-audit
 ai-inventory ai-inventory-check:

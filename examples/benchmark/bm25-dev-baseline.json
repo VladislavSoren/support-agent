@@ -1,0 +1,10 @@
+{
+  "corpus_sha256": "b376ec3bc9bab0814316e6266df4a60acfc83af9ad7102a7c3793dd3da231d46",
+  "split": "dev",
+  "search_mode": "bm25",
+  "scored_questions": 18,
+  "minimum_counts": {
+    "hits@3": 15,
+    "all_required@5": 15
+  }
+}

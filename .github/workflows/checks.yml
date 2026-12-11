@@ -10,6 +10,13 @@ jobs:
           enable-cache: true
       - run: uv python install 3.12
       - run: make install check
+      - run: make metrics-check
+      - name: Сводка метрик в результате проверки
+        if: always()
+        run: |
+          if test -f reports/metrics/smoke.md; then
+            cat reports/metrics/smoke.md >> "$GITHUB_STEP_SUMMARY"
+          fi
       - run: make test-postgres
   integration:
     runs-on: ubuntu-latest
