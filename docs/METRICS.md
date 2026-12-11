@@ -48,7 +48,7 @@ make metrics-report METRICS_REPORT_ARGS='--benchmark reports/hybrid-test.json --
 
 ```bash
 export COMPOSE_PROJECT_NAME=support-agent-metrics SUPPORT_ENV_FILE=.env.demo.example
-read -rsp 'Пароль Grafana: ' SUPPORT_GRAFANA_PASSWORD; echo
+read -rsp 'Введите пароль Grafana ' SUPPORT_GRAFANA_PASSWORD; echo
 export SUPPORT_GRAFANA_PASSWORD
 make metrics-up
 docker compose -f compose.yaml -f compose.metrics.yaml exec -T app support-agent ingest
@@ -57,6 +57,8 @@ docker compose -f compose.yaml -f compose.metrics.yaml exec -T app support-agent
 Откройте [локальную Grafana](http://127.0.0.1:3000), войдите как `admin` с заданным паролем и выберите панель `Support Agent`. Пароль задаётся при создании базы Grafana в её томе. Для смены пароля существующей базы используйте настройки Grafana. Для наполнения панели зайдите в приложение на порту 8090 с токеном `local-demo-operator` и создайте обращение типа «Помочь с интеграцией» о статусах доставки. Через несколько сборов Prometheus на панели появятся данные. По умолчанию источник опрашивается каждые 5 секунд.
 
 Период и режим выбираются вверху панели. «Открыть обращения» передаёт эти фильтры в приложение на стандартном порту 8090. Подключитесь токеном сотрудника и выберите нужное обращение. В списке видны только доступные ему обращения с разборами за выбранный период. При другом порте приложения откройте его по своему адресу и задайте те же фильтры в разделе «Обращения».
+
+Для интеграций те же фильтры доступны через `GET /api/cases` с токеном сотрудника. `mode` задаёт один из режимов `workflow`, `agent`, `plan` или `react`. `completed_from` и `completed_to` задают включительные границы по времени завершения разбора в ISO 8601 с часовым поясом. Обращение попадает в список, если условия выполняются для одного и того же разбора. [Контракт HTTP API](../contracts/support.openapi.json).
 
 | Серия Prometheus | Что видно на панели |
 | --- | --- |

@@ -168,6 +168,7 @@ uv run python scripts/evaluate.py --answers
 | src/support_agent/tools.py | LangChain tools |
 | src/support_agent/mcp_server.py | MCP stdio поверх прикладных операций |
 | src/support_agent/api.py, static/ | HTTP API и рабочее место сотрудника |
+| src/support_agent/metrics.py, monitoring/ | Экспорт метрик, настройки Prometheus и панель Grafana |
 | migrations/ | Миграции БД приложения |
 | config/, examples/ | Конфигурация источников и демонстрационные данные |
 | tests/, scripts/ | Проверки и инструменты запуска |
