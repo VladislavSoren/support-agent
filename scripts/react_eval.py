@@ -121,6 +121,7 @@ def run_scenario(runtime, model, fixture, mode, scenario):
         "mode": mode,
         "status": case["status"],
         "expected_statuses": outcomes,
+        "expected_source": expected_source,
         "answer": answer,
         "actions": actions,
         "search_result_sizes": [hits for _, hits in fixture.searches],

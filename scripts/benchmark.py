@@ -69,6 +69,7 @@ def evaluate(runtime, cases, answers):
             "degradation": result.degradation,
             "retrieval_ms": latency,
             "retrieval": retrieval_metrics(ids, set(case["required_sources"])),
+            "required_sources": case["required_sources"],
             "expected_status": case.get("expected_status")
             or ("answered" if case["required_sources"] else "escalated"),
         }

@@ -112,8 +112,14 @@ def model_rows(runs, reviews):
             valid = diagnostics.get("structured_answer_valid")
             if valid is not None:
                 structures.append(valid)
-            if "expected_source" in checks:
+            if row.get("expected_source") and (
+                row["status"] == "answered" or expected == ["answered"]
+            ):
                 source_checks.append(checks["expected_source"])
+            elif row.get("required_sources"):
+                source_checks.append(
+                    bool(set(row["required_sources"]) & set(row["answer"]["source_ids"]))
+                )
             issues = [key for key, passed in checks.items() if not passed]
             if expected != [None] and row["status"] not in expected:
                 issues.append("исход расходится с разметкой")
