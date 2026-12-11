@@ -67,6 +67,14 @@ function showRun(events) {
     parts.push("Подзадач с источниками: " + run.covered_topics);
   }
   if (typeof run.total_ms === "number") parts.push(Math.round(run.total_ms) + " мс");
+  if (run.status === "escalated") {
+    const reasons = {
+      evidence: "Недостаточно подтверждённых сведений", timeout: "Истекло время обработки",
+      budget: "Достигнут лимит обработки", validation: "Результат не прошёл проверку",
+      dependency: "Сбой связанного сервиса", unspecified: "Требуется проверка специалистом",
+    };
+    parts.push(reasons[run.reason]);
+  }
   $("run-profile").textContent = parts.filter(Boolean).join(" · ");
   $("run-diagnostics").open = false;
   $("run-actions").replaceChildren();

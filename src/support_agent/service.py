@@ -5,10 +5,13 @@ from sqlalchemy import select
 from support_agent.access import LOCAL_ACTOR, Actor
 from support_agent.db import Case, Draft, Event, identifier
 from support_agent.domain import CaseInput, MessageInput, NotFound
+from support_agent.metrics import outcome_reason
 
 
 class CaseService:
-    def __init__(self, sessions, workflow, locks, max_graph_steps, access, data_policy, budget):
+    def __init__(
+        self, sessions, workflow, locks, max_graph_steps, access, data_policy, budget, metrics=None
+    ):
         self.sessions = sessions
         self.workflow = workflow
         self.locks = locks
@@ -16,6 +19,7 @@ class CaseService:
         self.access = access
         self.data_policy = data_policy
         self.budget = budget
+        self.metrics = metrics
 
     def create(self, payload: CaseInput, *, actor: Actor = LOCAL_ACTOR):
         with self.budget.admit(actor):
@@ -93,27 +97,25 @@ class CaseService:
                     "recursion_limit": self.max_graph_steps,
                 },
             )
+            details = {
+                "mode": self.workflow.settings.investigation_mode,
+                **result.get("diagnostics", {}),
+                "total_ms": round((perf_counter() - started) * 1000, 1),
+                "actions": result.get("actions", []),
+                "status": result["status"],
+                "tool_calls": result["tool_calls"],
+                "model_calls": result["model_calls"],
+            }
+            details["reason"] = outcome_reason(details)
             with self.sessions.begin() as db:
                 row = self.access.require_case(db, db.get(Case, case_id), actor)
                 row.answer = result["answer"]
                 row.status = result["status"]
                 row.notification = result.get("notification", {})
                 row.sources = result.get("sources", [])
-                db.add(
-                    Event(
-                        case_id=case_id,
-                        kind="investigation_completed",
-                        details={
-                            "mode": self.workflow.settings.investigation_mode,
-                            "total_ms": round((perf_counter() - started) * 1000, 1),
-                            **result.get("diagnostics", {}),
-                            "actions": result.get("actions", []),
-                            "status": row.status,
-                            "tool_calls": result["tool_calls"],
-                            "model_calls": result["model_calls"],
-                        },
-                    )
-                )
+                db.add(Event(case_id=case_id, kind="investigation_completed", details=details))
+            if self.metrics is not None:
+                self.metrics.record(details)
         return self.get(case_id, actor=actor)
 
     def get(self, case_id, *, actor: Actor = LOCAL_ACTOR):

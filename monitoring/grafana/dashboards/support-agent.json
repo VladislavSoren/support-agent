@@ -1,0 +1,443 @@
+{
+  "uid": "support-agent-metrics",
+  "title": "Support Agent",
+  "description": "Длительность, результаты и расход ресурсов по запускам разбора обращений.",
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "tags": [
+    "support-agent"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "mode",
+        "label": "Режим разбора",
+        "type": "custom",
+        "query": "workflow,agent,plan,react",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Разборы за период",
+      "description": "Количество завершённых запусков, включая повторные разборы одного обращения.",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "support-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "support-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(support_agent_investigations_total{mode=~\"${mode:regex}\"}[$__range]))",
+          "legendFormat": "Разборы",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Передано специалисту",
+      "description": "Доля передач среди завершённых запусков. При нулевом объёме значение отсутствует.",
+      "type": "stat",
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "support-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "support-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(support_agent_investigations_total{mode=~\"${mode:regex}\",outcome=\"escalated\"}[$__range])) / (sum(increase(support_agent_investigations_total{mode=~\"${mode:regex}\"}[$__range])) > 0)",
+          "legendFormat": "Эскалации",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Сбор метрик",
+      "description": "Значение 1 означает, что Prometheus получает данные от приложения.",
+      "type": "stat",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "support-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "graphMode": "none"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "support-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "up{job=\"support-agent\"}",
+          "legendFormat": "Экспорт",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Время обработки",
+      "description": "p50 и p95 по этапам, где длительность измерена. Значения рассчитаны по корзинам гистограммы.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "support-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "support-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.5, sum by (le, stage) (rate(support_agent_investigation_duration_seconds_bucket{mode=~\"${mode:regex}\"}[$__rate_interval])))",
+          "legendFormat": "p50 {{stage}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "support-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.95, sum by (le, stage) (rate(support_agent_investigation_duration_seconds_bucket{mode=~\"${mode:regex}\"}[$__rate_interval])))",
+          "legendFormat": "p95 {{stage}}",
+          "refId": "B",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Чем заканчиваются разборы",
+      "description": "Число завершений за минуту. Для передачи специалисту показана техническая причина.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "support-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "support-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "60 * sum by (outcome, reason) (rate(support_agent_investigations_total{mode=~\"${mode:regex}\"}[$__rate_interval]))",
+          "legendFormat": "{{outcome}} · {{reason}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Вызовы модели и инструментов",
+      "description": "Среднее число вызовов на один завершённый запуск.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "support-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "support-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (kind) (rate(support_agent_investigation_calls_total{mode=~\"${mode:regex}\"}[$__rate_interval])) / (sum(rate(support_agent_investigations_total{mode=~\"${mode:regex}\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{kind}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Токены и покрытие измерений",
+      "description": "Среднее число входных и выходных токенов по запускам, где провайдер сообщил их расход.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "support-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "support-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (direction) (rate(support_agent_investigation_tokens_total{mode=~\"${mode:regex}\"}[$__rate_interval])) / (sum(rate(support_agent_investigation_token_reports_total{mode=~\"${mode:regex}\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{direction}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Ответы HTTP API",
+      "description": "Ответы в минуту по классу HTTP-кода. Показатель относится ко всему API.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "support-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "support-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "60 * sum by (status_class) (rate(support_agent_http_api_responses_total[$__rate_interval]))",
+          "legendFormat": "{{status_class}}",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Разборы с данными о токенах",
+      "description": "Доля всех завершённых разборов, для которых провайдер сообщил расход токенов.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "support-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "placement": "bottom"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "support-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(rate(support_agent_investigation_token_reports_total{mode=~\"${mode:regex}\"}[$__rate_interval])) / (sum(rate(support_agent_investigations_total{mode=~\"${mode:regex}\"}[$__rate_interval])) > 0)",
+          "legendFormat": "Покрытие",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        }
+      ]
+    }
+  ]
+}

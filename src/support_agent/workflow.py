@@ -123,7 +123,11 @@ class InvestigationWorkflow:
                 "actions": [{"tool": "get_notification_status", "status": "ok"}],
             }
         except (DomainError, ValueError) as error:
-            return {"error": str(error), "tool_calls": state["tool_calls"] + 1}
+            return {
+                "error": str(error),
+                "diagnostics": {"error_code": "dispatcher_error"},
+                "tool_calls": state["tool_calls"] + 1,
+            }
 
     def search(self, state):
         if state.get("error"):
@@ -153,11 +157,16 @@ class InvestigationWorkflow:
                 ],
             }
         except DomainError as error:
-            return {"error": str(error), "tool_calls": state["tool_calls"] + 1}
+            return {
+                "error": str(error),
+                "diagnostics": {"error_code": "search_error"},
+                "tool_calls": state["tool_calls"] + 1,
+            }
         except Exception:
             logger.warning("knowledge_lookup_failed case_id=%s", state["case_id"])
             return {
                 "error": "Поиск по документам временно недоступен",
+                "diagnostics": {"error_code": "search_error"},
                 "tool_calls": state["tool_calls"] + 1,
             }
 
@@ -173,6 +182,10 @@ class InvestigationWorkflow:
                     text="В доступных документах ответа нет. Уточните вопрос или передайте специалисту",
                     needs_human=True,
                 ).model_dump(),
+                "diagnostics": {
+                    **state.get("diagnostics", {}),
+                    "error_code": "insufficient_evidence",
+                },
                 "status": CaseStatus.ESCALATED,
             }
         if state.get("model_calls", 0) >= self.settings.max_model_calls:
@@ -180,6 +193,7 @@ class InvestigationWorkflow:
                 "answer": Answer(
                     text="Достигнут лимит вызовов модели", needs_human=True
                 ).model_dump(),
+                "diagnostics": {**state.get("diagnostics", {}), "error_code": "model_budget"},
                 "status": CaseStatus.ESCALATED,
             }
         try:
@@ -226,10 +240,16 @@ class InvestigationWorkflow:
                 "status": CaseStatus.ESCALATED if answer.needs_human else CaseStatus.ANSWERED,
                 "model_calls": state["model_calls"] + 1,
             }
-        except Exception:
+        except Exception as error:
             logger.warning("model_answer_failed case_id=%s", state["case_id"])
             return {
-                "diagnostics": {**state.get("diagnostics", {}), "structured_answer_valid": False},
+                "diagnostics": {
+                    **state.get("diagnostics", {}),
+                    "structured_answer_valid": False,
+                    "error_code": "invalid_answer"
+                    if isinstance(error, ValueError)
+                    else "model_error",
+                },
                 "answer": Answer(
                     text="Не удалось подготовить проверяемый ответ. Данные API и источники доступны ниже",
                     needs_human=True,

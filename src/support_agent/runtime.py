@@ -12,6 +12,7 @@ from support_agent.data_policy import DataPolicy
 from support_agent.db import make_database
 from support_agent.knowledge import KnowledgeService
 from support_agent.locks import OperationLocks
+from support_agent.metrics import InvestigationMetrics
 from support_agent.models import OllamaAgentModel, build_chat, build_embeddings
 from support_agent.notification_access import NotificationAccess
 from support_agent.notifications import NotificationClient
@@ -34,6 +35,9 @@ class Runtime:
         self.engine, self.sessions = make_database(settings.database_url)
         self.stack = ExitStack()
         self.locks = OperationLocks(self.engine)
+        self.metrics = (
+            InvestigationMetrics(settings.investigation_mode) if settings.metrics_port else None
+        )
         self.data_policy = DataPolicy(settings)
         self.knowledge = KnowledgeService(
             settings,
@@ -89,6 +93,7 @@ class Runtime:
                 self.notification_access,
                 self.data_policy,
                 self.budget,
+                self.metrics,
             )
             return self
         except BaseException:

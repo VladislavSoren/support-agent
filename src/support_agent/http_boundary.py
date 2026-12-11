@@ -20,6 +20,7 @@ class RequestBoundary:
             return
         with correlate() as request_id:
             scope.setdefault("state", {})["correlation_id"] = request_id
+            runtime = getattr(scope["app"].state, "runtime", None)
             started = False
 
             async def response_message(message):
@@ -28,10 +29,15 @@ class RequestBoundary:
                     started = True
                     message.setdefault("headers", []).append((b"x-request-id", request_id.encode()))
                     logger.info("request id=%s status=%s", request_id, message["status"])
+                    if (
+                        runtime is not None
+                        and runtime.metrics is not None
+                        and scope["path"].startswith("/api/")
+                    ):
+                        runtime.metrics.record_response(message["status"])
                 await send(message)
 
             async def reject(status, detail, reason):
-                runtime = getattr(scope["app"].state, "runtime", None)
                 if runtime is not None:
                     try:
                         runtime.audit.record(

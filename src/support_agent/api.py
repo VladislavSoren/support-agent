@@ -1,6 +1,6 @@
 import logging
 import secrets
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -68,12 +68,14 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s %(message)s"
         )
         logging.getLogger("support_agent").setLevel(logging.INFO)
-        if runtime is not None:
-            app.state.runtime = runtime
-            yield
-        else:
-            with Runtime(settings) as active:
-                app.state.runtime = active
+        with nullcontext(runtime) if runtime is not None else Runtime(settings) as active:
+            app.state.runtime = active
+            listener = (
+                active.metrics.serve(settings.metrics_host, settings.metrics_port)
+                if active.metrics is not None and settings.metrics_port
+                else nullcontext()
+            )
+            with listener:
                 yield
 
     app = FastAPI(title="Support Agent", version="0.1.0", lifespan=lifespan)

@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     knowledge_dir: Path = Path("examples/knowledge")
     knowledge_database_url: SecretStr = SecretStr("")
     http_body_limit: int = Field(default=65536, ge=1024, le=1_048_576)
+    metrics_host: str = "127.0.0.1"
+    metrics_port: int = Field(default=0, ge=0, le=65535)
     actor_parallelism: int = Field(default=2, ge=1, le=8)
     actor_starts_per_minute: int = Field(default=30, ge=1, le=10000)
     approval_ttl_seconds: int = Field(default=900, ge=1, le=86400)
