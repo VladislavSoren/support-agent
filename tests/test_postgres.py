@@ -10,8 +10,9 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
+from support_agent.access import LOCAL_ACTOR
 from support_agent.config import Settings
-from support_agent.domain import CaseInput
+from support_agent.domain import CaseInput, NotFound
 
 pytestmark = pytest.mark.postgres
 
@@ -177,7 +178,6 @@ def test_postgres_expired_approval_across_runtimes(pg_settings, runtime_factory)
 
 
 def test_postgres_run_slots_are_shared(pg_settings, runtime_factory):
-    from support_agent.access import LOCAL_ACTOR
     from support_agent.domain import ResourceLimit
 
     pg_settings.actor_parallelism = 1
@@ -189,3 +189,28 @@ def test_postgres_run_slots_are_shared(pg_settings, runtime_factory):
             with pytest.raises(ResourceLimit):
                 pending.result(timeout=10)
     assert second.cases.create(CaseInput(question="Следующий вопрос"))["status"] == "needs_input"
+
+
+def test_postgres_telegram_code_can_be_redeemed_only_once(pg_settings, runtime_factory):
+    first = runtime_factory(settings=pg_settings)
+    second = runtime_factory(settings=pg_settings)
+    code = first.telegram_links.issue(LOCAL_ACTOR)
+    barrier = threading.Barrier(2)
+
+    def redeem(attempt):
+        runtime, user_id = attempt
+        barrier.wait(timeout=10)
+        try:
+            runtime.telegram_links.redeem(user_id, code)
+        except NotFound:
+            return None
+        return user_id
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(redeem, [(first, 2**40), (second, 2**40 + 1)]))
+    linked = [user_id for user_id in results if user_id is not None]
+    assert len(linked) == 1
+    assert second.telegram_links.actor(linked[0]) == LOCAL_ACTOR
+    first.telegram_links.revoke(LOCAL_ACTOR)
+    with pytest.raises(NotFound):
+        second.telegram_links.actor(linked[0])

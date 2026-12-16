@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -5,9 +6,11 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from support_agent.access import LOCAL_ACTOR, Employee
+from support_agent.access import LOCAL_ACTOR, Actor, Employee
 
 InvestigationMode = Literal["workflow", "agent", "plan", "react"]
+TELEGRAM_SERVICE_TOKEN_PATTERN = r"[A-Za-z0-9_-]{32,128}"
+DEMO_TOKENS = {"local-development-change-me", "local-demo-operator", "local-demo-other"}
 
 
 class Settings(BaseSettings):
@@ -17,6 +20,7 @@ class Settings(BaseSettings):
     checkpoint_path: Path = Path("data/checkpoints.sqlite")
     api_token: SecretStr = SecretStr("local-development-change-me")
     employees: list[Employee] = Field(default_factory=list)
+    telegram_service_token: SecretStr = SecretStr("")
     mcp_employee_id: str = LOCAL_ACTOR.id
     sources_config: Path = Path("config/sources.yaml")
     knowledge_dir: Path = Path("examples/knowledge")
@@ -75,6 +79,12 @@ class Settings(BaseSettings):
         ]
         if len(set(ids)) != len(ids) or len(set(tokens)) != len(tokens) or not all(tokens):
             raise ValueError("Идентификаторы и токены сотрудников должны быть уникальны")
+        telegram_token = self.telegram_service_token.get_secret_value()
+        if telegram_token and (
+            not re.fullmatch(TELEGRAM_SERVICE_TOKEN_PATTERN, telegram_token)
+            or telegram_token in {*tokens, self.notification_token.get_secret_value()}
+        ):
+            raise ValueError("Задайте отдельный ключ SUPPORT_TELEGRAM_SERVICE_TOKEN")
         if self.mcp_employee_id not in ids:
             raise ValueError("SUPPORT_MCP_EMPLOYEE_ID отсутствует в настройках сотрудников")
         if self.reranker_dir is not None and self.search_mode != "hybrid":
@@ -116,6 +126,18 @@ class Settings(BaseSettings):
         if "demo" in (self.chat_provider, self.embeddings_provider) and not self.demo_mode:
             raise ValueError("Демонстрационные адаптеры требуют SUPPORT_DEMO_MODE=true")
         return self
+
+    def http_identities(self) -> list[tuple[Actor, SecretStr]]:
+        """Вернуть сотрудников, которым доступен вход по HTTP."""
+        identities = [
+            (LOCAL_ACTOR, self.api_token),
+            *((employee.actor, employee.token) for employee in self.employees),
+        ]
+        return [
+            (actor, token)
+            for actor, token in identities
+            if self.demo_mode or token.get_secret_value() not in DEMO_TOKENS
+        ]
 
     def actor_by_id(self, actor_id):
         if actor_id == LOCAL_ACTOR.id:

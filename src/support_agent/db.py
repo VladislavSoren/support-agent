@@ -3,7 +3,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, create_engine
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    create_engine,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 
@@ -93,6 +103,16 @@ class RateWindow(Base):
     actor_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     bucket: Mapped[int] = mapped_column(Integer)
     starts: Mapped[int] = mapped_column(Integer)
+
+
+class TelegramLink(Base):
+    """Одна привязка или один ожидающий код на существующего сотрудника."""
+
+    __tablename__ = "telegram_links"
+    employee_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    telegram_user_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    code_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
+    code_expires_at: Mapped[float | None] = mapped_column(Float)
 
 
 class KnowledgeChunk(Base):

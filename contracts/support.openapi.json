@@ -5,6 +5,187 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/telegram/link-code": {
+      "post": {
+        "tags": [
+          "Telegram"
+        ],
+        "summary": "Issue",
+        "description": "Показать одноразовый код сотруднику после входа и проверки квоты.",
+        "operationId": "issue_api_telegram_link_code_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramLinkCode"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/telegram/link": {
+      "delete": {
+        "tags": [
+          "Telegram"
+        ],
+        "summary": "Revoke",
+        "description": "Отключить активную привязку или отменить выданный код.",
+        "operationId": "revoke_api_telegram_link_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/telegram/bot/link": {
+      "post": {
+        "tags": [
+          "Telegram"
+        ],
+        "summary": "Link",
+        "description": "Активировать привязку для отправителя сообщения от Telegram.",
+        "operationId": "link_api_telegram_bot_link_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramLinkInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TelegramServiceToken": []
+          }
+        ]
+      }
+    },
+    "/api/telegram/bot/question": {
+      "post": {
+        "tags": [
+          "Telegram"
+        ],
+        "summary": "Question",
+        "description": "Вернуть ответ и указатели на процитированные источники обращения.",
+        "operationId": "question_api_telegram_bot_question_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramQuestionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramAnswer"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TelegramServiceToken": []
+          }
+        ]
+      }
+    },
+    "/api/telegram/bot/status": {
+      "post": {
+        "tags": [
+          "Telegram"
+        ],
+        "summary": "Status",
+        "description": "Прочитать статус с проверкой доступа и вернуть поле из списка допустимых.",
+        "operationId": "status_api_telegram_bot_status_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramStatusInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramDelivery"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TelegramServiceToken": []
+          }
+        ]
+      }
+    },
     "/health/live": {
       "get": {
         "summary": "Live",
@@ -855,6 +1036,11 @@
               }
             ],
             "title": "Reranker Enabled"
+          },
+          "telegram_enabled": {
+            "type": "boolean",
+            "title": "Telegram Enabled",
+            "default": false
           }
         },
         "type": "object",
@@ -955,6 +1141,158 @@
         ],
         "title": "SourceHit"
       },
+      "TelegramAnswer": {
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Case Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/TelegramSource"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "case_id",
+          "text",
+          "sources"
+        ],
+        "title": "TelegramAnswer"
+      },
+      "TelegramDelivery": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "processing",
+              "sent",
+              "delivered",
+              "failed",
+              "unknown"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "TelegramDelivery"
+      },
+      "TelegramLinkCode": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "expires_in": {
+            "type": "integer",
+            "title": "Expires In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "expires_in"
+        ],
+        "title": "TelegramLinkCode"
+      },
+      "TelegramLinkInput": {
+        "properties": {
+          "telegram_user_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Telegram User Id"
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^tg_[A-Za-z0-9_-]{32}$",
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "telegram_user_id",
+          "code"
+        ],
+        "title": "TelegramLinkInput"
+      },
+      "TelegramQuestionInput": {
+        "properties": {
+          "telegram_user_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Telegram User Id"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 3,
+            "title": "Question"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "telegram_user_id",
+          "question"
+        ],
+        "title": "TelegramQuestionInput"
+      },
+      "TelegramSource": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Index"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "title"
+        ],
+        "title": "TelegramSource"
+      },
+      "TelegramStatusInput": {
+        "properties": {
+          "telegram_user_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Telegram User Id"
+          },
+          "notification_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+            "title": "Notification Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "telegram_user_id",
+          "notification_id"
+        ],
+        "title": "TelegramStatusInput"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -998,6 +1336,10 @@
     },
     "securitySchemes": {
       "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "TelegramServiceToken": {
         "type": "http",
         "scheme": "bearer"
       }

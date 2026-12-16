@@ -1,0 +1,28 @@
+services:
+  app:
+    environment:
+      SUPPORT_TELEGRAM_SERVICE_TOKEN: ${SUPPORT_TELEGRAM_SERVICE_TOKEN:?Задайте служебный ключ Telegram}
+    networks:
+      - default
+      - telegram-api
+  telegram-bot:
+    build: .
+    image: ${SUPPORT_TELEGRAM_IMAGE:-support-agent-telegram:local}
+    command: ["python", "-m", "support_agent.telegram_bot"]
+    init: true
+    restart: unless-stopped
+    environment:
+      SUPPORT_TELEGRAM_BOT_TOKEN: ${SUPPORT_TELEGRAM_BOT_TOKEN:?Задайте токен бота Telegram}
+      SUPPORT_TELEGRAM_SERVICE_TOKEN: ${SUPPORT_TELEGRAM_SERVICE_TOKEN:?Задайте служебный ключ Telegram}
+      SUPPORT_TELEGRAM_WEB_URL: ${SUPPORT_TELEGRAM_WEB_URL:?Задайте адрес веб-интерфейса Support Agent}
+    networks:
+      - telegram-api
+      - telegram-egress
+    depends_on:
+      app:
+        condition: service_healthy
+
+networks:
+  telegram-api:
+    internal: true
+  telegram-egress: {}
