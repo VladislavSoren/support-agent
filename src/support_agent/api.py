@@ -10,7 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field
 
-from support_agent.access import LOCAL_ACTOR, Actor
+from support_agent.access import Actor
 from support_agent.config import InvestigationMode, Settings
 from support_agent.domain import (
     CaseInput,
@@ -26,6 +26,7 @@ from support_agent.domain import (
 )
 from support_agent.http_boundary import RequestBoundary
 from support_agent.runtime import Runtime
+from support_agent.telegram_api import telegram_router
 
 logger = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
@@ -40,6 +41,7 @@ class ProfileView(BaseModel):
     search_mode: str | None = None
     investigation_mode: InvestigationMode | None = None
     reranker_enabled: bool | None = None
+    telegram_enabled: bool = False
 
 
 class CaseView(BaseModel):
@@ -83,17 +85,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     def authorize(credentials: HTTPAuthorizationCredentials | None = Depends(security)):
         if credentials:
-            candidates = [
-                (LOCAL_ACTOR, settings.api_token),
-                *((employee.actor, employee.token) for employee in settings.employees),
-            ]
-            for actor, token in candidates:
-                if not settings.demo_mode and token.get_secret_value() in {
-                    "local-development-change-me",
-                    "local-demo-operator",
-                    "local-demo-other",
-                }:
-                    continue
+            for actor, token in settings.http_identities():
                 if secrets.compare_digest(
                     credentials.credentials.encode("utf-8"),
                     token.get_secret_value().encode("utf-8"),
@@ -105,6 +97,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
 
     protected = Depends(authorize)
 
+    app.include_router(telegram_router(settings, authorize))
     app.add_middleware(RequestBoundary, limit=settings.http_body_limit)
 
     @app.exception_handler(RequestValidationError)
@@ -157,6 +150,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
             "search_mode": settings.search_mode,
             "investigation_mode": settings.investigation_mode,
             "reranker_enabled": settings.reranker_dir is not None,
+            "telegram_enabled": bool(settings.telegram_service_token.get_secret_value()),
         }
 
     @app.get("/api/cases")

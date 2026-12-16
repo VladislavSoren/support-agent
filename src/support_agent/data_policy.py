@@ -2,6 +2,8 @@
 
 import re
 
+from support_agent.telegram_links import LINK_CODE_PATTERN
+
 CREDENTIAL = re.compile(
     r"(?i)\b(?:Bearer\s+[A-Za-z0-9_.~+/=-]{6,}|"
     r"(?:sk-|gh[pousr]_|xox[baprs]-|SYNTH_SECRET_)[A-Za-z0-9_-]{6,})"
@@ -15,6 +17,9 @@ PHONE = re.compile(r"(?<![\w+])(?:\+\d[\d ()-]{8,20}\d|[78]\d{10})(?!\w)")
 SQL_CREDENTIAL = re.compile(
     r"(?i)\b(?:postgres(?:ql)?(?:\+\w+)?|mysql)://[^\s/@]+:[^\s/@]+@[^\s\"']+"
 )
+TELEGRAM_CREDENTIAL = re.compile(
+    rf"\b(?:\d{{5,20}}:[A-Za-z0-9_-]{{30,100}}|{LINK_CODE_PATTERN})(?![A-Za-z0-9_-])"
+)
 
 
 class DataPolicy:
@@ -25,6 +30,7 @@ class DataPolicy:
             settings.chat_api_key,
             settings.embeddings_api_key,
             settings.knowledge_database_url,
+            settings.telegram_service_token,
             *(employee.token for employee in settings.employees),
         )
         self.secrets = tuple(
@@ -43,6 +49,7 @@ class DataPolicy:
             value = value.replace(secret, "[секрет]")
         value = CREDENTIAL.sub("[секрет]", value)
         value = LABELED.sub("[секрет]", value)
+        value = TELEGRAM_CREDENTIAL.sub("[секрет]", value)
         return SQL_CREDENTIAL.sub("[секрет]", value)
 
     def text(self, value: str) -> str:

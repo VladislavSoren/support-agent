@@ -17,6 +17,7 @@ from support_agent.models import OllamaAgentModel, build_chat, build_embeddings
 from support_agent.notification_access import NotificationAccess
 from support_agent.notifications import NotificationClient
 from support_agent.service import CaseService
+from support_agent.telegram_links import TelegramLinks
 from support_agent.tools import build_tools
 from support_agent.workflow import ApprovalWorkflow, InvestigationWorkflow
 
@@ -57,6 +58,9 @@ class Runtime:
         self.audit = SecurityAudit(self.sessions)
         self.notification_access.audit = self.audit
         self.budget = RunBudget(settings, self.sessions, self.locks, self.notification_access)
+        self.telegram_links = TelegramLinks(
+            settings, self.sessions, self.locks, self.notification_access
+        )
         self.actions = ActionService(self.sessions, self.notifications, self.notification_access)
 
     def __enter__(self):
