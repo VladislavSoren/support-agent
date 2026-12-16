@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 let activeCase = null;
 let activeDraft = null;
+let telegramCodeTimer;
 $("token").value = sessionStorage.getItem("support-token") || "";
 
 async function api(path, options = {}) {
@@ -13,6 +14,7 @@ async function api(path, options = {}) {
       ...(options.headers || {}),
     },
   });
+  if (response.status === 204) return;
   const result = await response.json();
   if (!response.ok) {
     const detail = typeof result.detail === "string" ? result.detail : JSON.stringify(result.detail);
@@ -176,20 +178,68 @@ function showDraft(draft) {
 }
 
 $("connect").onclick = () => guarded(async () => {
+  clearTelegramCode();
+  $("telegram").hidden = true;
   activeCase = null;
   activeDraft = null;
   $("case-panel").hidden = true;
   $("draft-panel").hidden = true;
   $("history").replaceChildren();
   const profile = await api("/api/profile");
+  $("telegram").hidden = !profile.telegram_enabled;
   sessionStorage.setItem("support-token", $("token").value);
   $("profile").textContent = profile.demo_mode
     ? "Демонстрационный режим: сценарные ответы, имитация доставки"
     : [profile.chat_model, modes[profile.investigation_mode], modes[profile.search_mode]].filter(Boolean).join(" · ");
   await refresh();
+  if (linkedCase) await openLinkedCase();
+});
+// Очищаем одноразовый код при смене сотрудника и по окончании его срока.
+function clearTelegramCode() {
+  clearTimeout(telegramCodeTimer);
+  $("telegram-result").textContent = "";
+  $("telegram-result").hidden = true;
+}
+$("token").addEventListener("input", () => {
+  clearTelegramCode();
+  $("telegram").hidden = true;
+});
+$("telegram-code").onclick = () => guarded(async () => {
+  clearTelegramCode();
+  const button = $("telegram-code");
+  button.disabled = true;
+  const token = $("token").value;
+  try {
+    const {code, expires_in} = await api("/api/telegram/link-code", {method: "POST"});
+    if (token !== $("token").value || $("telegram").hidden) return;
+    $("telegram-result").textContent = "Отправьте боту в личном чате в течение "
+      + Math.floor(expires_in / 60) + " минут: /link " + code;
+    $("telegram-result").hidden = false;
+    telegramCodeTimer = setTimeout(clearTelegramCode, expires_in * 1000);
+  } finally { button.disabled = false; }
+});
+$("telegram-revoke").onclick = () => guarded(async () => {
+  clearTelegramCode();
+  await api("/api/telegram/link", {method: "DELETE"});
+  $("telegram-result").textContent = "Telegram отключён.";
+  $("telegram-result").hidden = false;
 });
 $("refresh").onclick = () => guarded(refresh);
 const dashboardFilters = new URLSearchParams(window.location.search);
+const linkedCase = dashboardFilters.get("case")?.match(
+  /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i,
+)?.[0];
+// Источник открывается после авторизованного чтения принадлежащего сотруднику обращения.
+async function openLinkedCase() {
+  await showCase(await api("/api/cases/" + linkedCase));
+  if (/^#case-source-\d+$/.test(window.location.hash)) {
+    const source = $(window.location.hash.slice(1));
+    if (source) {
+      source.open = true;
+      source.scrollIntoView();
+    }
+  }
+}
 const dashboardMode = dashboardFilters.get("var-mode");
 if (["workflow", "agent", "plan", "react"].includes(dashboardMode)) $("history-mode").value = dashboardMode;
 for (const bound of ["from", "to"]) {
@@ -267,3 +317,4 @@ $("delivery").onclick = () => guarded(async () => {
   const state = await api("/api/drafts/" + activeDraft.id + "/delivery");
   $("draft-result").textContent = JSON.stringify(state, null, 2);
 });
+if (linkedCase && $("token").value) $("connect").click();
