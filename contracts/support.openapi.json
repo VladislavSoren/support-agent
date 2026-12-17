@@ -186,6 +186,242 @@
         ]
       }
     },
+    "/api/telegram/bot/drafts/menu": {
+      "post": {
+        "tags": [
+          "Telegram"
+        ],
+        "summary": "Draft Menu",
+        "description": "Выпустить карточку выбора способа подготовки текста.",
+        "operationId": "draft_menu_api_telegram_bot_drafts_menu_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftMenuInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramDraftMenu"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TelegramServiceToken": []
+          }
+        ]
+      }
+    },
+    "/api/telegram/bot/drafts/show": {
+      "post": {
+        "tags": [
+          "Telegram"
+        ],
+        "summary": "Draft Show",
+        "description": "Показать версию своего черновика и кнопку подтверждения.",
+        "operationId": "draft_show_api_telegram_bot_drafts_show_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftShowInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramDraftCard"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TelegramServiceToken": []
+          }
+        ]
+      }
+    },
+    "/api/telegram/bot/drafts/bind": {
+      "post": {
+        "tags": [
+          "Telegram"
+        ],
+        "summary": "Draft Bind",
+        "description": "Привязать карточку к сообщению после его отправки.",
+        "operationId": "draft_bind_api_telegram_bot_drafts_bind_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftBindInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TelegramServiceToken": []
+          }
+        ]
+      }
+    },
+    "/api/telegram/bot/drafts/button": {
+      "post": {
+        "tags": [
+          "Telegram"
+        ],
+        "summary": "Draft Button",
+        "description": "Открыть шаг ввода, изменить карточку или подтвердить показанную версию.",
+        "operationId": "draft_button_api_telegram_bot_drafts_button_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftButtonInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/TelegramDraftPrompt"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TelegramDraftResult"
+                    }
+                  ],
+                  "title": "Response Draft Button Api Telegram Bot Drafts Button Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TelegramServiceToken": []
+          }
+        ]
+      }
+    },
+    "/api/telegram/bot/drafts/reply": {
+      "post": {
+        "tags": [
+          "Telegram"
+        ],
+        "summary": "Draft Reply",
+        "description": "Сохранить введённые поля и показать актуальную карточку.",
+        "operationId": "draft_reply_api_telegram_bot_drafts_reply_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftReplyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramDraftCard"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TelegramServiceToken": []
+          }
+        ]
+      }
+    },
     "/health/live": {
       "get": {
         "summary": "Live",
@@ -863,6 +1099,86 @@
         ],
         "title": "DecisionInput"
       },
+      "DraftBindInput": {
+        "properties": {
+          "telegram_user_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Telegram User Id"
+          },
+          "control": {
+            "type": "string",
+            "pattern": "^td_[A-Za-z0-9_-]{24}$",
+            "title": "Control"
+          },
+          "message_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Message Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "telegram_user_id",
+          "control",
+          "message_id"
+        ],
+        "title": "DraftBindInput",
+        "description": "Связать карточку с ID отправленного сообщения Telegram."
+      },
+      "DraftButtonInput": {
+        "properties": {
+          "telegram_user_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Telegram User Id"
+          },
+          "control": {
+            "type": "string",
+            "pattern": "^td_[A-Za-z0-9_-]{24}$",
+            "title": "Control"
+          },
+          "message_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Message Id"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "generate",
+              "text",
+              "phone",
+              "strategy",
+              "confirm"
+            ],
+            "title": "Action"
+          },
+          "update_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "minimum": 0.0,
+            "title": "Update Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "telegram_user_id",
+          "control",
+          "message_id",
+          "action",
+          "update_id"
+        ],
+        "title": "DraftButtonInput",
+        "description": "Выполнить разрешённое действие из карточки."
+      },
       "DraftEdit": {
         "properties": {
           "phone": {
@@ -932,6 +1248,96 @@
           "text"
         ],
         "title": "DraftInput"
+      },
+      "DraftMenuInput": {
+        "properties": {
+          "telegram_user_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Telegram User Id"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "telegram_user_id"
+        ],
+        "title": "DraftMenuInput",
+        "description": "Открыть меню для нового или существующего обращения."
+      },
+      "DraftReplyInput": {
+        "properties": {
+          "telegram_user_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Telegram User Id"
+          },
+          "message_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Message Id"
+          },
+          "update_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "minimum": 0.0,
+            "title": "Update Id"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "telegram_user_id",
+          "message_id",
+          "update_id",
+          "text"
+        ],
+        "title": "DraftReplyInput",
+        "description": "Ответить на конкретное сообщение бота."
+      },
+      "DraftShowInput": {
+        "properties": {
+          "telegram_user_id": {
+            "type": "integer",
+            "exclusiveMaximum": 4503599627370496.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Telegram User Id"
+          },
+          "draft_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Draft Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "telegram_user_id",
+          "draft_id"
+        ],
+        "title": "DraftShowInput",
+        "description": "Показать актуальную версию черновика."
       },
       "HTTPValidationError": {
         "properties": {
@@ -1188,6 +1594,200 @@
           "status"
         ],
         "title": "TelegramDelivery"
+      },
+      "TelegramDraftCard": {
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Draft Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "unknown",
+              "submitted",
+              "rejected",
+              "superseded"
+            ],
+            "title": "Status"
+          },
+          "notification_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notification Id"
+          },
+          "kind": {
+            "type": "string",
+            "const": "card",
+            "title": "Kind",
+            "default": "card"
+          },
+          "case_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Case Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "phone": {
+            "type": "string",
+            "title": "Phone"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "sms",
+              "push",
+              "push_first"
+            ],
+            "title": "Strategy"
+          },
+          "control": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^td_[A-Za-z0-9_-]{24}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Control"
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft_id",
+          "status",
+          "case_id",
+          "version",
+          "phone",
+          "text",
+          "strategy"
+        ],
+        "title": "TelegramDraftCard",
+        "description": "Точное содержимое доступного черновика и ключ карточки просмотра."
+      },
+      "TelegramDraftMenu": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "menu",
+            "title": "Kind",
+            "default": "menu"
+          },
+          "control": {
+            "type": "string",
+            "pattern": "^td_[A-Za-z0-9_-]{24}$",
+            "title": "Control"
+          },
+          "can_generate": {
+            "type": "boolean",
+            "title": "Can Generate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "control",
+          "can_generate"
+        ],
+        "title": "TelegramDraftMenu",
+        "description": "Выбор способа подготовки черновика."
+      },
+      "TelegramDraftPrompt": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "prompt",
+            "title": "Kind",
+            "default": "prompt"
+          },
+          "control": {
+            "type": "string",
+            "pattern": "^td_[A-Za-z0-9_-]{24}$",
+            "title": "Control"
+          },
+          "field": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "generate",
+              "text",
+              "phone",
+              "strategy"
+            ],
+            "title": "Field"
+          }
+        },
+        "type": "object",
+        "required": [
+          "control",
+          "field"
+        ],
+        "title": "TelegramDraftPrompt",
+        "description": "Сообщение бота, на которое сотрудник должен ответить."
+      },
+      "TelegramDraftResult": {
+        "properties": {
+          "draft_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Draft Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "unknown",
+              "submitted",
+              "rejected",
+              "superseded"
+            ],
+            "title": "Status"
+          },
+          "notification_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,128}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notification Id"
+          },
+          "kind": {
+            "type": "string",
+            "const": "result",
+            "title": "Kind",
+            "default": "result"
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft_id",
+          "status"
+        ],
+        "title": "TelegramDraftResult",
+        "description": "Итог подтверждения в Telegram."
       },
       "TelegramLinkCode": {
         "properties": {

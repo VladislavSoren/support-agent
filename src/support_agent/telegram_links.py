@@ -1,6 +1,7 @@
 """Управление одноразовыми привязками Telegram к сотрудникам Support Agent."""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from hashlib import sha256
 from secrets import token_urlsafe
 from time import time
@@ -18,6 +19,15 @@ from support_agent.notification_access import NotificationAccess, NotificationPo
 LINK_TTL_SECONDS = 300
 LINK_CODE_PATTERN = r"tg_[A-Za-z0-9_-]{32}"
 LINK_LOCK = "telegram-links"
+
+
+@dataclass(frozen=True)
+class TelegramIdentity:
+    """Сотрудник и конкретная привязка, по которой поступило обновление."""
+
+    actor: Actor
+    telegram_user_id: int
+    generation: str
 
 
 class TelegramLinks:
@@ -91,15 +101,30 @@ class TelegramLinks:
                     actor, "telegram", None, "telegram_link", "allow", "revoked", policy, db=db
                 )
 
-    def actor(self, telegram_user_id: int) -> Actor:
-        """Получить действующие права сотрудника для текущего запроса."""
+    def identity(self, telegram_user_id: int) -> TelegramIdentity:
+        """Получить сотрудника, его текущую роль и поколение привязки."""
         with self.sessions() as db:
             row = self._by_telegram_id(db, telegram_user_id)
             if row is None:
                 raise NotFound("Привяжите Telegram в веб-интерфейсе Support Agent")
             actor = self._employee(row.employee_id)
         self.access.require_active(actor)
-        return actor
+        return TelegramIdentity(actor, telegram_user_id, row.generation)
+
+    def actor(self, telegram_user_id: int) -> Actor:
+        """Получить текущего сотрудника для чтения из Telegram."""
+        return self.identity(telegram_user_id).actor
+
+    def require_identity(self, db: Session, identity: TelegramIdentity) -> None:
+        """Проверить привязку в транзакции записи и согласовать её с отзывом."""
+        row = db.get(TelegramLink, identity.actor.id, with_for_update=True)
+        if (
+            row is None
+            or row.telegram_user_id != identity.telegram_user_id
+            or row.generation != identity.generation
+            or self._employee(row.employee_id) != identity.actor
+        ):
+            raise NotFound("Привязка изменилась. Повторите запрос")
 
     def require_same_actor(self, telegram_user_id: int, actor: Actor) -> None:
         """Проверить привязку и роль перед возвратом результата."""

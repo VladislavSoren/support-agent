@@ -94,6 +94,18 @@ class InvestigationMetrics:
             ["mode"],
             registry=self.registry,
         )
+        self.telegram_drafts = Counter(
+            "support_agent_telegram_drafts",
+            "Telegram draft interactions by operation and outcome",
+            ["operation", "outcome"],
+            registry=self.registry,
+        )
+        self.telegram_draft_signals = Counter(
+            "support_agent_telegram_draft_signals",
+            "Replayed mutations and unknown Dispatcher responses",
+            ["reason"],
+            registry=self.registry,
+        )
         self.requests = Counter(
             "support_agent_http_api_responses",
             "HTTP API responses by status class",

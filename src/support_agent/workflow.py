@@ -7,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from support_agent.access import LOCAL_ACTOR, Actor, Role
+from support_agent.actions import DraftReview, DraftWrite
 from support_agent.agent import AgentRun
 from support_agent.context import as_json, estimate, evidence
 from support_agent.domain import Answer, CaseStatus, DomainError
@@ -294,16 +295,41 @@ class ApprovalWorkflow:
             if not snapshot.values:
                 self.graph.invoke({"draft_id": draft_id}, config)
 
-    def decide(self, draft_id, version, approved, *, actor: Actor = LOCAL_ACTOR):
+    def decide(
+        self,
+        draft_id: str,
+        version: int,
+        approved: bool,
+        *,
+        actor: Actor = LOCAL_ACTOR,
+        review: DraftReview | None = None,
+        on_write: DraftWrite | None = None,
+    ) -> dict:
+        """Зафиксировать решение и продолжить выполнение общего графа."""
         with self.locks.acquire("workflow:" + draft_id):
-            row = self.actions.decide(draft_id, version, approved, actor=actor)
-            config = self.config(draft_id)
-            snapshot = self.graph.get_state(config)
-            if not snapshot.values:
-                self.graph.invoke({"draft_id": draft_id}, config)
-                snapshot = self.graph.get_state(config)
-            if snapshot.next:
-                self.graph.invoke(Command(resume=approved), config)
-            elif approved and row["status"] in {"approved", "unknown"}:
-                self.actions.execute(draft_id)
+            row = self.actions.decide(
+                draft_id, version, approved, actor=actor, review=review, on_write=on_write
+            )
+            self._resume(draft_id, approved, row["status"])
             return self.actions.get(draft_id, actor=actor)
+
+    def resume_approval(self, draft_id: str, *, actor: Actor) -> dict:
+        """Возобновить зафиксированное решение с действующим сроком согласия."""
+        with self.locks.acquire("workflow:" + draft_id):
+            row = self.actions.get(draft_id, actor=actor)
+            if row["status"] == "approved":
+                self._resume(draft_id, True, row["status"])
+                return self.actions.get(draft_id, actor=actor)
+            return row
+
+    def _resume(self, draft_id: str, approved: bool, status: str) -> None:
+        """Продолжить прерванный граф или повторить вызов по сохранённому решению."""
+        config = self.config(draft_id)
+        snapshot = self.graph.get_state(config)
+        if not snapshot.values:
+            self.graph.invoke({"draft_id": draft_id}, config)
+            snapshot = self.graph.get_state(config)
+        if snapshot.next:
+            self.graph.invoke(Command(resume=approved), config)
+        elif approved and status in {"approved", "unknown"}:
+            self.actions.execute(draft_id)
