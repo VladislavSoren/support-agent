@@ -2,6 +2,7 @@ services:
   app:
     environment:
       SUPPORT_TELEGRAM_SERVICE_TOKEN: ${SUPPORT_TELEGRAM_SERVICE_TOKEN:?Задайте служебный ключ Telegram}
+      SUPPORT_TELEGRAM_DRAFTS_ENABLED: ${SUPPORT_TELEGRAM_DRAFTS_ENABLED:-false}
     networks:
       - default
       - telegram-api
