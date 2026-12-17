@@ -1,10 +1,25 @@
 """Отдельный процесс опроса Telegram Bot API и вызова Support Agent."""
 
+import asyncio
 import logging
 import re
-from time import sleep
+from asyncio import sleep
+from typing import TypeVar
 
 import httpx
+from aiogram import Bot, Dispatcher, Router
+from aiogram.client.session.middlewares.base import NextRequestMiddlewareType
+from aiogram.exceptions import AiogramError, TelegramRetryAfter
+from aiogram.filters import Command, CommandObject
+from aiogram.methods import GetUpdates, TelegramMethod
+from aiogram.types import (
+    ErrorEvent,
+    ForceReply,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    LinkPreviewOptions,
+    Message,
+)
 from pydantic import AnyHttpUrl, SecretStr, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -66,219 +81,234 @@ class BotSettings(BaseSettings):
         return self
 
 
-class TelegramAPIError(Exception):
-    """Ошибка опроса без URL с токеном и тела ответа."""
-
-    def __init__(self, retry_after: int = 0, *, status: int | None = None) -> None:
-        self.retry_after = retry_after
-        self.status = status
-
-
 class SupportAPIError(Exception):
-    """Код ответа внутреннего API без текста запроса и ошибки."""
+    """Ошибка внутреннего API без тела запроса и ответа."""
 
     def __init__(self, status: int) -> None:
         self.status = status
 
 
-class Bot:
-    """Преобразует личные сообщения в ограниченные операции Support Agent."""
+_T = TypeVar("_T")
 
-    def __init__(self, telegram: httpx.Client, support: httpx.Client, web_url: str) -> None:
-        self.telegram = telegram
-        self.support = support
-        self.web_url = web_url.rstrip("/")
-        self.offset: int | None = None
 
-    def _telegram(self, method: str, payload: dict, *, timeout: int = 10) -> object:
-        """Вызвать Telegram Bot API без передачи токена и ответа в журнал."""
+async def telegram_request(
+    request: NextRequestMiddlewareType[_T], bot: Bot, method: TelegramMethod[_T]
+) -> _T:
+    """Учесть лимит Telegram и подтверждать только обработанные обновления."""
+    try:
         try:
-            response = self.telegram.post(method, json=payload, timeout=timeout)
-            data = response.json()
-        except (httpx.HTTPError, ValueError):
-            raise TelegramAPIError() from None
-        if not isinstance(data, dict):
-            raise TelegramAPIError()
-        if not response.is_success or data.get("ok") is not True or "result" not in data:
-            params = data.get("parameters")
-            retry = params.get("retry_after") if isinstance(params, dict) else None
-            raise TelegramAPIError(
-                retry if type(retry) is int and retry > 0 else 0, status=response.status_code
+            result = await request(bot, method)
+        except TelegramRetryAfter as error:
+            await sleep(error.retry_after)
+            result = await request(bot, method)
+    except (AiogramError, ValidationError):
+        # Ответ Telegram и исключения транспорта могут содержать данные запроса.
+        logger.warning("telegram_request_failed method=%s", method.__api_method__)
+        raise RuntimeError("Ошибка запроса к Telegram") from None
+    if isinstance(method, GetUpdates) and isinstance(result, list):
+        if not result:
+            # Пустой ответ подтверждает offset. После простоя Telegram может сменить диапазон ID.
+            method.offset = None
+        else:
+            # В рамках одного ответа каждый ID обрабатывается один раз и по порядку.
+            result[:] = sorted(
+                {
+                    item.update_id: item
+                    for item in reversed(result)
+                    if method.offset is None or item.update_id >= method.offset
+                }.values(),
+                key=lambda item: item.update_id,
             )
-        return data["result"]
+    return result
 
-    def _support(self, action: str, user_id: int, **fields: str) -> httpx.Response:
-        """Передать внутреннему API числовой ID отправителя с параметрами операции."""
+
+async def private_user(message: Message) -> int | None:
+    """Вернуть числовой ID владельца личного чата."""
+    sender = message.from_user
+    if (
+        message.chat.type == "private"
+        and sender
+        and not sender.is_bot
+        and 0 < sender.id < 2**52
+        and sender.id == message.chat.id
+    ):
+        return sender.id
+    return None
+
+
+async def send(
+    bot: Bot,
+    chat_id: int,
+    text: str,
+    *,
+    markup: InlineKeyboardMarkup | ForceReply | None = None,
+) -> Message:
+    """Отправить защищённое сообщение обычным текстом."""
+    return await bot.send_message(
+        chat_id,
+        text,
+        protect_content=True,
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
+        reply_markup=markup,
+    )
+
+
+class BotSupport:
+    """Вызывает ограниченное API Support Agent и формирует ссылки на источники."""
+
+    def __init__(self, client: httpx.AsyncClient, web_url: str) -> None:
+        self.client = client
+        self.web_url = web_url.rstrip("/")
+
+    async def call(self, action: str, user_id: int, **fields: object) -> httpx.Response:
+        """Передать числовой ID отправителя и параметры операции."""
         try:
-            response = self.support.post(action, json={"telegram_user_id": user_id, **fields})
+            response = await self.client.post(action, json={"telegram_user_id": user_id, **fields})
         except httpx.HTTPError:
             raise SupportAPIError(503) from None
         if not response.is_success:
             raise SupportAPIError(response.status_code)
         return response
 
-    def _send(self, chat_id: int, text: str, *, buttons: list[list[dict]] | None = None) -> None:
-        """Отправить текст в личный чат и учесть задержку при ограничении Telegram."""
-        payload = {
-            "chat_id": chat_id,
-            "text": text,
-            "link_preview_options": {"is_disabled": True},
-            "protect_content": True,
-        }
-        if buttons:
-            payload["reply_markup"] = {"inline_keyboard": buttons}
-        try:
-            self._telegram("sendMessage", payload)
-        except TelegramAPIError as error:
-            if not error.retry_after:
-                raise
-            sleep(error.retry_after)
-            self._telegram("sendMessage", payload)
-
-    def _answer(self, chat_id: int, question: str) -> None:
-        """Показать ответ частями и добавить ссылки на источники в веб-интерфейсе."""
-        response = self._support("question", chat_id, question=question)
+    async def answer(self, bot: Bot, user_id: int, question: str) -> None:
+        """Показать ответ частями и вывести ссылки на процитированные источники."""
+        response = await self.call("question", user_id, question=question)
         answer = TelegramAnswer.model_validate_json(response.content)
-        # 1900 символов помещаются в лимит сообщения, в том числе для пар UTF-16.
+        # 1900 символов помещаются в лимит Telegram и при подсчёте пар UTF-16.
         for start in range(0, len(answer.text), MESSAGE_CHUNK):
-            self._send(chat_id, answer.text[start : start + MESSAGE_CHUNK])
+            await send(bot, user_id, answer.text[start : start + MESSAGE_CHUNK])
         if answer.sources:
             url = f"{self.web_url}/?case={answer.case_id}"
             buttons = [
                 [
-                    {
-                        "text": " ".join(source.title.split())[:60] or f"Источник {index + 1}",
-                        "url": f"{url}#case-source-{source.index}",
-                    }
+                    InlineKeyboardButton(
+                        text=" ".join(source.title.split())[:60] or f"Источник {index + 1}",
+                        url=f"{url}#case-source-{source.index}",
+                    )
                 ]
                 for index, source in enumerate(answer.sources)
             ]
-            self._send(chat_id, "Источники ответа", buttons=buttons)
+            await send(
+                bot,
+                user_id,
+                "Источники ответа",
+                markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+            )
 
-    def _handle(self, update: dict) -> None:
-        """Обработать текстовое сообщение от владельца личного чата."""
-        message = update.get("message")
-        if not isinstance(message, dict):
+
+def error_message(command: str, status: int) -> str:
+    """Показать понятную причину ошибки по коду внутреннего API."""
+    if status == 429:
+        return "Лимит запросов исчерпан. Повторите позже."
+    if command == "link" and status == 404:
+        return "Код недействителен или истёк. Получите новый в Support Agent."
+    if command == "link" and status == 409:
+        return "Telegram уже привязан. Проверьте привязку в Support Agent."
+    if command == "status" and status == 404:
+        return "Уведомление недоступно. Проверьте идентификатор и привязку Telegram."
+    if status == 404:
+        return "Проверьте привязку Telegram в веб-интерфейсе Support Agent."
+    return "Support Agent временно недоступен. Повторите запрос позже."
+
+
+def create_dispatcher(support: BotSupport) -> Dispatcher:
+    """Собрать обработчики без подключения к Telegram или Support Agent."""
+    dispatcher = Dispatcher(disable_fsm=True)
+    router = Router()
+    router.message.filter(private_user)
+
+    @router.message(Command("link"))
+    async def link(message: Message, bot: Bot, command: CommandObject) -> None:
+        """Привязать владельца чата по коду из веб-интерфейса."""
+        code = (command.args or "").strip()
+        if not re.fullmatch(LINK_CODE_PATTERN, code):
+            await send(bot, message.chat.id, "Укажите код из веб-интерфейса: /link <код>")
             return
-        chat, sender, text = message.get("chat"), message.get("from"), message.get("text")
-        if not isinstance(chat, dict) or not isinstance(sender, dict) or not isinstance(text, str):
-            return
-        # ID берётся из объекта отправителя, полученного от Telegram.
-        user_id = sender.get("id")
-        if (
-            chat.get("type") != "private"
-            or sender.get("is_bot") is not False
-            or type(user_id) is not int
-            or not 0 < user_id < 2**52
-            or user_id != chat.get("id")
-        ):
-            return
-        text = text.strip()
-        parts = text.split(maxsplit=1)
-        command = parts[0].split("@", 1)[0] if parts else ""
-        arg = parts[1] if len(parts) == 2 else ""
         try:
-            if command == "/link":
-                if not re.fullmatch(LINK_CODE_PATTERN, arg):
-                    self._send(user_id, "Укажите код из веб-интерфейса: /link <код>")
-                    return
-                self._support("link", user_id, code=arg)
-                self._send(user_id, "Telegram подключён. Отправьте вопрос или /status <ID>.")
-            elif command == "/status":
-                try:
-                    payload = TelegramStatusInput(telegram_user_id=user_id, notification_id=arg)
-                except ValidationError:
-                    self._send(user_id, "Укажите идентификатор: /status <ID уведомления>")
-                    return
-                response = self._support("status", user_id, notification_id=payload.notification_id)
-                self._send(
-                    user_id, DELIVERY[TelegramDelivery.model_validate_json(response.content).status]
-                )
-            elif command.startswith("/"):
-                self._send(user_id, HELP)
-            else:
-                payload = TelegramQuestionInput(telegram_user_id=user_id, question=text)
-                self._answer(user_id, payload.question)
+            await support.call("link", message.chat.id, code=code)
         except SupportAPIError as error:
-            self._send(user_id, self._error_message(command, error.status))
+            await send(bot, message.chat.id, error_message("link", error.status))
+            return
+        await send(bot, message.chat.id, "Telegram подключён. Отправьте вопрос или /status <ID>.")
+
+    @router.message(Command("status"))
+    async def status(message: Message, bot: Bot, command: CommandObject) -> None:
+        """Вывести разрешённый статус уведомления."""
+        try:
+            payload = TelegramStatusInput(
+                telegram_user_id=message.chat.id, notification_id=(command.args or "").strip()
+            )
         except ValidationError:
-            self._send(user_id, "Проверьте запрос или повторите его позже.")
+            await send(bot, message.chat.id, "Укажите идентификатор: /status <ID уведомления>")
+            return
+        try:
+            response = await support.call(
+                "status", message.chat.id, notification_id=payload.notification_id
+            )
+            delivery = TelegramDelivery.model_validate_json(response.content)
+            await send(bot, message.chat.id, DELIVERY[delivery.status])
+        except SupportAPIError as error:
+            await send(bot, message.chat.id, error_message("status", error.status))
+        except ValidationError:
+            await send(bot, message.chat.id, "Проверьте запрос или повторите его позже.")
 
-    @staticmethod
-    def _error_message(command: str, status: int) -> str:
-        """Сопоставить код API с сообщением без внутренних подробностей."""
-        if status == 429:
-            return "Лимит запросов исчерпан. Повторите позже."
-        if command == "/link" and status == 404:
-            return "Код недействителен или истёк. Получите новый в Support Agent."
-        if command == "/link" and status == 409:
-            return "Telegram уже привязан. Проверьте привязку в Support Agent."
-        if status == 404 and command == "/status":
-            return "Уведомление недоступно. Проверьте идентификатор и привязку Telegram."
-        if status == 404:
-            return "Проверьте привязку Telegram в веб-интерфейсе Support Agent."
-        return "Support Agent временно недоступен. Повторите запрос позже."
+    async def is_command(message: Message) -> bool:
+        """Отличить команду от текста обращения."""
+        return bool(message.text and message.text.lstrip().startswith("/"))
 
-    def poll_once(self) -> None:
-        """Обработать пачку обновлений и подготовить подтверждение их получения."""
-        payload = {"timeout": POLL_TIMEOUT, "limit": 10, "allowed_updates": ["message"]}
-        if self.offset is not None:
-            payload["offset"] = self.offset
-        updates = self._telegram("getUpdates", payload, timeout=POLL_TIMEOUT + 10)
-        if not isinstance(updates, list):
-            raise TelegramAPIError()
-        if not updates:
-            # Пустой ответ подтверждает отправленный offset. Новый поток обновлений
-            # после длительного простоя может получить другую последовательность ID.
-            self.offset = None
-        for update in updates:
-            if not isinstance(update, dict) or type(update.get("update_id")) is not int:
-                continue
-            update_id = update["update_id"]
-            if update_id < (self.offset or 0):
-                continue
-            try:
-                self._handle(update)
-            except TelegramAPIError as error:
-                logger.warning("telegram_reply_failed status=%s", error.status)
-            self.offset = update_id + 1
+    @router.message(is_command)
+    async def help_message(message: Message, bot: Bot) -> None:
+        """Показать список доступных команд."""
+        await send(bot, message.chat.id, HELP)
 
-    def run(self) -> None:
-        """Опрос с задержкой при временном отказе Telegram."""
-        interval = 1
-        while True:
-            try:
-                self.poll_once()
-                interval = 1
-            except TelegramAPIError as error:
-                logger.warning("telegram_poll_failed status=%s", error.status)
-                sleep(max(interval, error.retry_after))
-                interval = min(30, interval * 2)
+    async def has_text(message: Message) -> bool:
+        """Принимать вопросы только из текстовых сообщений."""
+        return message.text is not None
+
+    @router.message(has_text)
+    async def question(message: Message, bot: Bot) -> None:
+        """Найти сведения в базе знаний и отправить ответ."""
+        try:
+            payload = TelegramQuestionInput(telegram_user_id=message.chat.id, question=message.text)
+            await support.answer(bot, message.chat.id, payload.question)
+        except SupportAPIError as error:
+            await send(bot, message.chat.id, error_message("question", error.status))
+        except ValidationError:
+            await send(bot, message.chat.id, "Проверьте запрос или повторите его позже.")
+
+    @dispatcher.errors()
+    async def error(event: ErrorEvent) -> None:
+        """Зафиксировать сбой без текста обновления или исключения."""
+        logger.warning("telegram_update_failed type=%s", type(event.exception).__name__)
+
+    dispatcher.include_router(router)
+    return dispatcher
+
+
+async def run(settings: BotSettings) -> None:
+    """Запустить последовательный long polling и асинхронный HTTP-клиент приложения."""
+    bot = Bot(settings.bot_token.get_secret_value())
+    bot.session.middleware(telegram_request)
+    async with httpx.AsyncClient(
+        base_url=str(settings.api_url) + "api/telegram/bot/",
+        headers={"Authorization": "Bearer " + settings.service_token.get_secret_value()},
+        timeout=330,
+        trust_env=False,
+    ) as client:
+        dispatcher = create_dispatcher(BotSupport(client, str(settings.web_url)))
+        await dispatcher.start_polling(bot, handle_as_tasks=False, polling_timeout=POLL_TIMEOUT)
 
 
 def main() -> None:
-    """Запустить long polling с отдельными HTTP-клиентами для двух сервисов."""
+    """Прочитать настройки контейнера и запустить бота."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    # HTTPX включает полный URL в информационные сообщения. URL Telegram содержит токен.
-    for name in ("httpx", "httpcore"):
+    for name in ("httpx", "httpcore", "aiogram.event"):
         logging.getLogger(name).setLevel(logging.WARNING)
     try:
         settings = BotSettings()
     except ValidationError:
         raise SystemExit("Проверьте настройки Telegram в .env.telegram") from None
-    telegram_url = f"https://api.telegram.org/bot{settings.bot_token.get_secret_value()}/"
-    support_url = str(settings.api_url) + "api/telegram/bot/"
-    service_token = settings.service_token.get_secret_value()
-    with (
-        httpx.Client(base_url=telegram_url, trust_env=False) as telegram,
-        httpx.Client(
-            base_url=support_url,
-            headers={"Authorization": "Bearer " + service_token},
-            timeout=330,
-            trust_env=False,
-        ) as support,
-    ):
-        Bot(telegram, support, str(settings.web_url)).run()
+    asyncio.run(run(settings))
 
 
 if __name__ == "__main__":
