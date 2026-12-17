@@ -10,7 +10,7 @@ from support_agent.access import LOCAL_ACTOR, Actor, Role
 from support_agent.actions import DraftReview, DraftWrite
 from support_agent.agent import AgentRun
 from support_agent.context import as_json, estimate, evidence
-from support_agent.domain import Answer, CaseStatus, DomainError
+from support_agent.domain import Answer, CaseStatus, Conflict, DomainError
 from support_agent.planning import PlanRun
 from support_agent.react import ReactRun
 
@@ -313,10 +313,12 @@ class ApprovalWorkflow:
             self._resume(draft_id, approved, row["status"])
             return self.actions.get(draft_id, actor=actor)
 
-    def resume_approval(self, draft_id: str, *, actor: Actor) -> dict:
+    def resume_approval(self, draft_id: str, version: int, *, actor: Actor) -> dict:
         """Возобновить зафиксированное решение с действующим сроком согласия."""
         with self.locks.acquire("workflow:" + draft_id):
             row = self.actions.get(draft_id, actor=actor)
+            if row["version"] != version:
+                raise Conflict("Версия черновика изменилась, проверьте новый текст")
             if row["status"] == "approved":
                 self._resume(draft_id, True, row["status"])
                 return self.actions.get(draft_id, actor=actor)

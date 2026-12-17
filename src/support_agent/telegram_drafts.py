@@ -315,7 +315,9 @@ class TelegramDrafts:
         if receipt:
             self._signal("replay")
             return self._result(
-                runtime.approvals.resume_approval(receipt.draft_id, actor=identity.actor)
+                runtime.approvals.resume_approval(
+                    receipt.draft_id, receipt.version, actor=identity.actor
+                )
             )
         with runtime.sessions() as db:
             row = self._control(db, identity, token, message_id=message_id)
@@ -325,7 +327,7 @@ class TelegramDrafts:
             self._signal("replay")
             # Второе нажатие той же кнопки читает исход первого подтверждения.
             return self._result(
-                runtime.approvals.resume_approval(row.draft_id, actor=identity.actor)
+                runtime.approvals.resume_approval(row.draft_id, row.version, actor=identity.actor)
             )
         draft = runtime.approvals.decide(
             row.draft_id,
