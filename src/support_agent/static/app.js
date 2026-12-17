@@ -158,6 +158,7 @@ function showDraft(draft) {
   activeDraft = draft;
   $("draft-preview").hidden = false;
   $("draft-data").textContent = [
+    "ID черновика: " + draft.id,
     "Получатель: " + draft.payload.phone,
     "Канал: " + ({sms: "SMS", push: "Push", push_first: "Push с резервной SMS"})[draft.payload.strategy],
     "Текст: " + draft.payload.text,

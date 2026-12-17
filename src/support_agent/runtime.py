@@ -17,6 +17,7 @@ from support_agent.models import OllamaAgentModel, build_chat, build_embeddings
 from support_agent.notification_access import NotificationAccess
 from support_agent.notifications import NotificationClient
 from support_agent.service import CaseService
+from support_agent.telegram_drafts import TelegramDrafts
 from support_agent.telegram_links import TelegramLinks
 from support_agent.tools import build_tools
 from support_agent.workflow import ApprovalWorkflow, InvestigationWorkflow
@@ -99,6 +100,7 @@ class Runtime:
                 self.budget,
                 self.metrics,
             )
+            self.telegram_drafts = TelegramDrafts(self)
             return self
         except BaseException:
             self.__exit__(None, None, None)
@@ -113,7 +115,7 @@ class Runtime:
         with self.engine.connect() as db:
             db.execute(text("SELECT 1 FROM support_cases LIMIT 1"))
             revision = db.execute(text("SELECT version_num FROM alembic_version")).scalar()
-            if revision != "0006":
+            if revision != "0007":
                 raise RuntimeError("Схема приложения требует миграции")
         return {
             "status": "ready",

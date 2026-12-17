@@ -26,6 +26,7 @@ from support_agent.react import (
     REVIEW_SOURCES_PROMPT,
     STATUS_STEP_PROMPT,
 )
+from support_agent.telegram_drafts import DRAFT_SYSTEM_PROMPT
 from support_agent.workflow import SYSTEM_PROMPT
 
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -194,6 +195,7 @@ def generate(settings, *, live=False, with_index=False, result_paths=()):
             name: sha256(value.encode()).hexdigest()
             for name, value in {
                 "workflow": SYSTEM_PROMPT,
+                "telegram_draft": DRAFT_SYSTEM_PROMPT,
                 "agent_tools": TOOL_PROMPT,
                 "agent_answer": ANSWER_PROMPT,
                 "plan": PLAN_PROMPT,

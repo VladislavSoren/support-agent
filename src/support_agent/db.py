@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     create_engine,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
@@ -111,8 +112,42 @@ class TelegramLink(Base):
     __tablename__ = "telegram_links"
     employee_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     telegram_user_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
+    generation: Mapped[str] = mapped_column(String(36), default=identifier)
     code_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
     code_expires_at: Mapped[float | None] = mapped_column(Float)
+
+
+class TelegramDraftControl(Base):
+    """Привязка шага или карточки черновика к сообщению в личном чате."""
+
+    __tablename__ = "telegram_draft_controls"
+    __table_args__ = (
+        UniqueConstraint("generation", "message_id", name="uq_telegram_draft_control_message"),
+    )
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    generation: Mapped[str] = mapped_column(String(36))
+    kind: Mapped[str] = mapped_column(String(16))
+    case_id: Mapped[str | None] = mapped_column(ForeignKey("support_cases.id"))
+    draft_id: Mapped[str | None] = mapped_column(ForeignKey("notification_drafts.id"))
+    version: Mapped[int | None] = mapped_column(Integer)
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
+    policy_version: Mapped[str | None] = mapped_column(String(64))
+    message_id: Mapped[int | None] = mapped_column(BigInteger)
+    expires_at: Mapped[float] = mapped_column(Float, index=True)
+    used_update_id: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class TelegramDraftUpdate(Base):
+    """Результат изменяющего обновления без копии текста и получателя."""
+
+    __tablename__ = "telegram_draft_updates"
+    generation: Mapped[str] = mapped_column(String(36), primary_key=True)
+    update_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    draft_id: Mapped[str] = mapped_column(ForeignKey("notification_drafts.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    expires_at: Mapped[float] = mapped_column(Float, index=True)
 
 
 class KnowledgeChunk(Base):

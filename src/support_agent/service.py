@@ -2,6 +2,7 @@ from datetime import UTC
 from time import perf_counter
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from support_agent.access import LOCAL_ACTOR, Actor
 from support_agent.db import Case, Draft, Event, identifier
@@ -26,26 +27,31 @@ class CaseService:
         with self.budget.admit(actor):
             return self._create(payload, actor)
 
+    def open(self, db: Session, payload: CaseInput, actor: Actor, case_id: str) -> Case:
+        """Создать запись обращения в транзакции вызывающей операции."""
+        policy = self.access.require_active(actor)
+        if payload.notification_id:
+            self.access.require_notification(db, payload.notification_id, actor)
+        row = Case(
+            id=case_id,
+            owner_id=actor.id,
+            access_role=actor.role,
+            question=self.data_policy.text(payload.question),
+            intent=payload.intent,
+            notification_id=payload.notification_id,
+        )
+        db.add(row)
+        db.flush()
+        self.access.record(
+            actor, "case", case_id, "case_create", "allow", "scope_verified", policy, db=db
+        )
+        db.add(Event(case_id=case_id, kind="case_created", details={}))
+        return row
+
     def _create(self, payload, actor):
+        case_id = identifier()
         with self.sessions.begin() as db:
-            policy = self.access.require_active(actor)
-            if payload.notification_id:
-                self.access.require_notification(db, payload.notification_id, actor)
-            row = Case(
-                id=identifier(),
-                owner_id=actor.id,
-                access_role=actor.role,
-                question=self.data_policy.text(payload.question),
-                intent=payload.intent,
-                notification_id=payload.notification_id,
-            )
-            db.add(row)
-            db.flush()
-            case_id = row.id
-            self.access.record(
-                actor, "case", case_id, "case_create", "allow", "scope_verified", policy, db=db
-            )
-            db.add(Event(case_id=case_id, kind="case_created", details={}))
+            self.open(db, payload, actor, case_id)
         return self._run(case_id, actor)
 
     def message(self, case_id: str, payload: MessageInput, *, actor: Actor = LOCAL_ACTOR):

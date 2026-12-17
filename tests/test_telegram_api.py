@@ -1,13 +1,19 @@
 import hashlib
+import json
+import os
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 from pydantic import SecretStr, ValidationError
+from sqlalchemy import select
 
 from support_agent.api import create_app
 from support_agent.config import Settings
-from support_agent.db import TelegramLink
+from support_agent.db import Draft, TelegramDraftControl, TelegramDraftUpdate, TelegramLink
+from support_agent.domain import DependencyUnavailable
+from support_agent.models import build_chat
 
 SERVICE_KEY = "synthetic-telegram-service-key-for-tests"
 BOT = {"Authorization": "Bearer " + SERVICE_KEY}
@@ -22,6 +28,15 @@ def telegram_api(runtime_factory):
 
     def dispatcher(request):
         calls.append(request)
+        if request.method == "POST":
+            if (
+                json.loads(request.content)["text"] == "Тест неизвестного результата."
+                and sum(call.method == "POST" for call in calls) == 1
+            ):
+                raise httpx.ReadTimeout("synthetic-timeout", request=request)
+            return httpx.Response(
+                202, json={"notification_id": "telegram-notification", "status": "queued"}
+            )
         return httpx.Response(
             200,
             json={
@@ -212,3 +227,290 @@ def test_employee_key_cannot_be_reused_as_telegram_service_key():
         Settings(
             _env_file=None, api_token=SecretStr(SERVICE_KEY), telegram_service_token=SERVICE_KEY
         )
+
+
+def draft_call(client, route, **values):
+    """Вызвать операцию черновика с учётными данными тестового бота."""
+    return call_bot(client, "drafts/" + route, **values)
+
+
+def bind_card(client, view, message_id):
+    """Имитировать привязку ответа API после отправки сообщения в Telegram."""
+    assert (
+        draft_call(client, "bind", control=view["control"], message_id=message_id).status_code
+        == 204
+    )
+    return view["control"]
+
+
+def click(client, control, message_id, update_id, action):
+    """Имитировать кнопку из карточки, привязанной к конкретному сообщению."""
+    return draft_call(
+        client, "button", control=control, message_id=message_id, update_id=update_id, action=action
+    )
+
+
+def create_draft(client, *, text="Уведомление готово.", case_id=None):
+    """Создать черновик ручным вводом, не вызывая Dispatcher."""
+    menu = draft_call(client, "menu", case_id=case_id).raise_for_status().json()
+    menu_token = bind_card(client, menu, 100)
+    prompt = click(client, menu_token, 100, 1000, "manual").raise_for_status().json()
+    bind_card(client, prompt, 101)
+    return (
+        draft_call(
+            client, "reply", message_id=101, update_id=1001, text=f"+79991234567 sms\n{text}"
+        )
+        .raise_for_status()
+        .json()
+    )
+
+
+@pytest.fixture
+def telegram_drafts(telegram_api):
+    """Включить тестовый сценарий черновиков и привязать сотрудника."""
+    client, runtime, calls = telegram_api
+    runtime.settings.telegram_drafts_enabled = True
+    runtime.settings.actor_starts_per_minute = 100
+    assert link(client, issue(client)).status_code == 204
+    return client, runtime, calls
+
+
+def test_draft_operations_require_separate_opt_in_and_service_key(telegram_api):
+    client, runtime, _ = telegram_api
+    assert link(client, issue(client)).status_code == 204
+    assert draft_call(client, "menu").status_code == 403
+    runtime.settings.telegram_drafts_enabled = True
+    malformed = client.post(
+        "/api/telegram/bot/drafts/menu", headers=LOCAL, json={"telegram_user_id": TELEGRAM_ID}
+    )
+    assert malformed.status_code == 401
+    assert draft_call(client, "menu", employee_id="alice").status_code == 422
+
+
+def test_telegram_draft_edit_confirm_and_replay(telegram_drafts):
+    client, runtime, calls = telegram_drafts
+    first = create_draft(client)
+    replay = (
+        draft_call(
+            client,
+            "reply",
+            message_id=101,
+            update_id=1001,
+            text="+79991234567 sms\nУведомление готово.",
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert (first["draft_id"], first["version"]) == (replay["draft_id"], replay["version"])
+    with runtime.sessions() as db:
+        assert len(db.scalars(select(Draft)).all()) == 1
+        assert len(db.scalars(select(TelegramDraftUpdate)).all()) == 1
+        assert all(
+            row.digest != first["control"] for row in db.scalars(select(TelegramDraftControl))
+        )
+    assert calls == []
+    assert first["phone"] == "+79991234567" and first["text"] == "Уведомление готово."
+    old_token = bind_card(client, first, 102)
+
+    prompt = click(client, old_token, 102, 1002, "text").raise_for_status().json()
+    bind_card(client, prompt, 103)
+    updated = (
+        draft_call(
+            client, "reply", message_id=103, update_id=1003, text="Исправленное уведомление."
+        )
+        .raise_for_status()
+        .json()
+    )
+    assert updated["version"] == 2
+    assert client.get("/api/drafts/" + first["draft_id"], headers=LOCAL).json()["version"] == 2
+    assert click(client, old_token, 102, 1004, "confirm").status_code == 409
+    assert calls == []
+    token = bind_card(client, updated, 104)
+    assert click(client, token, 105, 1005, "confirm").status_code == 404
+
+    result = click(client, token, 104, 1006, "confirm").raise_for_status().json()
+    assert result == {
+        "kind": "result",
+        "status": "submitted",
+        "draft_id": first["draft_id"],
+        "notification_id": "telegram-notification",
+    }
+    assert click(client, token, 104, 1006, "confirm").json() == result
+    assert click(client, token, 104, 1007, "confirm").json() == result
+    assert len(calls) == 1
+    assert json.loads(calls[0].content)["text"] == "Исправленное уведомление."
+    assert calls[0].headers["Idempotency-Key"] == "support-" + first["draft_id"]
+    audit = str(runtime.audit.recent())
+    assert "telegram_draft_button" in audit
+    for protected in ("79991234567", "Исправленное уведомление", token, str(TELEGRAM_ID)):
+        assert protected not in audit
+
+
+def test_telegram_draft_requires_current_role_policy_and_version(telegram_drafts):
+    client, runtime, calls = telegram_drafts
+    unrelated = (
+        client.post("/api/cases", headers=ALICE, json={"question": "Синтетическое обращение"})
+        .raise_for_status()
+        .json()
+    )
+    assert draft_call(client, "menu", case_id=unrelated["id"]).status_code == 404
+    first = create_draft(client)
+    old = bind_card(client, first, 102)
+    path = "/api/drafts/" + first["draft_id"]
+    client.patch(
+        path,
+        headers=LOCAL,
+        json={"phone": "+79991234567", "text": "Поправка через веб.", "version": 1},
+    ).raise_for_status()
+    assert click(client, old, 102, 1010, "confirm").status_code == 409
+    second = draft_call(client, "show", draft_id=first["draft_id"]).raise_for_status().json()
+    second_token = bind_card(client, second, 103)
+    policy = runtime.settings.notification_policy_file
+    policy.write_text(policy.read_text().replace("fixture-v1", "fixture-v2"))
+    assert click(client, second_token, 103, 1011, "confirm").status_code == 409
+    third = draft_call(client, "show", draft_id=first["draft_id"]).raise_for_status().json()
+    third_token = bind_card(client, third, 104)
+    assert client.delete("/api/telegram/link", headers=LOCAL).status_code == 204
+    assert click(client, third_token, 104, 1012, "confirm").status_code == 404
+    assert link(client, issue(client)).status_code == 204
+    assert click(client, third_token, 104, 1013, "confirm").status_code == 404
+    policy.write_text(policy.read_text().replace('"+79991234567", ', ""))
+    assert draft_call(client, "show", draft_id=first["draft_id"]).status_code == 404
+    assert calls == []
+
+
+def test_telegram_unknown_requires_fresh_card_and_reuses_dispatcher_key(telegram_drafts):
+    client, runtime, calls = telegram_drafts
+    instant = [1000.0]
+    runtime.telegram_drafts.clock = lambda: instant[0]
+    draft = create_draft(client, text="Тест неизвестного результата.")
+    token = bind_card(client, draft, 102)
+    result = click(client, token, 102, 1010, "confirm").raise_for_status().json()
+    assert result["status"] == "unknown"
+    assert click(client, token, 102, 1010, "confirm").json() == result
+    assert click(client, token, 102, 1011, "confirm").json() == result
+    assert len(calls) == 1
+    instant[0] += 301
+    assert click(client, token, 102, 1012, "confirm").status_code == 409
+    fresh = draft_call(client, "show", draft_id=draft["draft_id"]).raise_for_status().json()
+    token = bind_card(client, fresh, 103)
+    assert click(client, token, 103, 1013, "confirm").json()["status"] == "submitted"
+    assert calls[0].headers["Idempotency-Key"] == calls[1].headers["Idempotency-Key"]
+    assert calls[0].content == calls[1].content
+
+
+def test_telegram_manual_rejects_invalid_and_unauthorized_recipients(telegram_drafts):
+    client, _, calls = telegram_drafts
+    menu = draft_call(client, "menu").raise_for_status().json()
+    token = bind_card(client, menu, 102)
+    assert click(client, token, 102, 1000, "generate").status_code == 422
+    prompt = click(client, token, 102, 1001, "manual").raise_for_status().json()
+    bind_card(client, prompt, 103)
+    for update_id, text, expected in [
+        (1002, "+79990001234 push\nЧерновик для другой группы.", 404),
+        (1003, "номер почта\nНеверный формат.", 422),
+        (1004, "+79991234567 sms\nSYNTH_SECRET_1234567", 409),
+    ]:
+        response = draft_call(client, "reply", message_id=103, update_id=update_id, text=text)
+        assert response.status_code == expected
+        assert "SYNTH_SECRET_1234567" not in response.text
+    assert calls == []
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_telegram_replays_persisted_approval_after_interruption(
+    telegram_drafts, monkeypatch, expired
+):
+    """После успешной записи согласия повтор возобновляет граф без второго решения."""
+    client, runtime, calls = telegram_drafts
+    instant = [1000.0]
+    runtime.actions.clock = lambda: instant[0]
+    card = create_draft(client)
+    control = bind_card(client, card, 102)
+
+    def interrupt(*args):
+        raise DependencyUnavailable("Имитация сбоя после фиксации решения")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.approvals, "_resume", interrupt)
+        assert click(client, control, 102, 1200, "confirm").status_code == 503
+    assert calls == []
+    if expired:
+        instant[0] += runtime.settings.approval_ttl_seconds + 1
+    recovered = click(client, control, 102, 1200, "confirm")
+    if expired:
+        assert recovered.status_code == 409
+        assert calls == []
+    else:
+        assert recovered.raise_for_status().json()["status"] == "submitted"
+        assert len(calls) == 1
+    events = runtime.cases.get(card["case_id"])["events"]
+    assert sum(event["kind"] == "action_decision" for event in events) == 1
+
+
+def generate_draft(client, description):
+    """Запустить генерацию через обычный контракт Telegram-черновиков."""
+    menu = draft_call(client, "menu").raise_for_status().json()
+    assert menu["can_generate"]
+    token = bind_card(client, menu, 100)
+    prompt = click(client, token, 100, 1000, "generate").raise_for_status().json()
+    bind_card(client, prompt, 101)
+    return (
+        draft_call(
+            client, "reply", message_id=101, update_id=1001, text=f"+79991234567 sms\n{description}"
+        )
+        .raise_for_status()
+        .json()
+    )
+
+
+def test_telegram_model_receives_only_filtered_description(telegram_drafts):
+    """Модель видит отфильтрованную задачу и канал, отправка ждёт сотрудника."""
+    client, runtime, calls = telegram_drafts
+    runtime.settings.chat_provider = "ollama"
+    prompts = []
+
+    class Chat:
+        def bind(self, **kwargs):
+            assert kwargs["options"]["num_predict"] <= 300
+            assert kwargs["reasoning"] is False
+            assert kwargs["format"] == "" and kwargs["stream"] is False
+            return self
+
+        def invoke(self, messages):
+            prompts.append(json.loads(messages[-1].content))
+            return AIMessage(content="Ваше обращение принято.")
+
+    runtime.chat = Chat()
+    result = generate_draft(client, "Сообщи о приёме. Тест +79990000000 SYNTH_SECRET_1234567.")
+    assert prompts == [{"task": "Сообщи о приёме. Тест [телефон] [секрет].", "channel": "sms"}]
+    assert result["status"] == "pending" and result["text"] == "Ваше обращение принято."
+    assert result["phone"] == "+79991234567"
+    assert calls == []
+
+
+@pytest.mark.integration
+def test_telegram_draft_with_local_ollama(telegram_drafts):
+    """Проверить генерацию через локальную Ollama с синтетическим уведомлением."""
+    model = os.getenv("SUPPORT_TEST_TELEGRAM_OLLAMA_MODEL")
+    if not model:
+        pytest.skip("Укажите SUPPORT_TEST_TELEGRAM_OLLAMA_MODEL для локального прогона")
+    client, runtime, calls = telegram_drafts
+    settings = Settings(
+        _env_file=None,
+        **{
+            **runtime.settings.model_dump(),
+            "chat_provider": "ollama",
+            "chat_model": model,
+            "chat_base_url": os.getenv(
+                "SUPPORT_TEST_TELEGRAM_OLLAMA_URL", "http://127.0.0.1:11434"
+            ),
+        },
+    )
+    runtime.settings.chat_provider = "ollama"
+    runtime.chat = build_chat(settings)
+    result = generate_draft(client, "Сообщи клиенту, что его обращение принято.")
+    assert result["status"] == "pending"
+    assert "обращени" in result["text"].casefold()
+    assert result["phone"] == "+79991234567"
+    assert calls == []

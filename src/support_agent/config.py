@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     api_token: SecretStr = SecretStr("local-development-change-me")
     employees: list[Employee] = Field(default_factory=list)
     telegram_service_token: SecretStr = SecretStr("")
+    telegram_drafts_enabled: bool = False
     mcp_employee_id: str = LOCAL_ACTOR.id
     sources_config: Path = Path("config/sources.yaml")
     knowledge_dir: Path = Path("examples/knowledge")

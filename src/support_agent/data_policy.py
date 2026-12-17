@@ -2,6 +2,7 @@
 
 import re
 
+from support_agent.telegram_draft_views import DRAFT_CONTROL_PATTERN
 from support_agent.telegram_links import LINK_CODE_PATTERN
 
 CREDENTIAL = re.compile(
@@ -18,7 +19,7 @@ SQL_CREDENTIAL = re.compile(
     r"(?i)\b(?:postgres(?:ql)?(?:\+\w+)?|mysql)://[^\s/@]+:[^\s/@]+@[^\s\"']+"
 )
 TELEGRAM_CREDENTIAL = re.compile(
-    rf"\b(?:\d{{5,20}}:[A-Za-z0-9_-]{{30,100}}|{LINK_CODE_PATTERN})(?![A-Za-z0-9_-])"
+    rf"\b(?:\d{{5,20}}:[A-Za-z0-9_-]{{30,100}}|{LINK_CODE_PATTERN}|{DRAFT_CONTROL_PATTERN})(?![A-Za-z0-9_-])"
 )
 
 
