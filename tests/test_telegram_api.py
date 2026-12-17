@@ -1,15 +1,19 @@
 import hashlib
 import json
+import os
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 from pydantic import SecretStr, ValidationError
 from sqlalchemy import select
 
 from support_agent.api import create_app
 from support_agent.config import Settings
 from support_agent.db import Draft, TelegramDraftControl, TelegramDraftUpdate, TelegramLink
+from support_agent.domain import DependencyUnavailable
+from support_agent.models import build_chat
 
 SERVICE_KEY = "synthetic-telegram-service-key-for-tests"
 BOT = {"Authorization": "Bearer " + SERVICE_KEY}
@@ -410,4 +414,101 @@ def test_telegram_manual_rejects_invalid_and_unauthorized_recipients(telegram_dr
         response = draft_call(client, "reply", message_id=103, update_id=update_id, text=text)
         assert response.status_code == expected
         assert "SYNTH_SECRET_1234567" not in response.text
+    assert calls == []
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_telegram_replays_persisted_approval_after_interruption(
+    telegram_drafts, monkeypatch, expired
+):
+    """После успешной записи согласия повтор возобновляет граф без второго решения."""
+    client, runtime, calls = telegram_drafts
+    instant = [1000.0]
+    runtime.actions.clock = lambda: instant[0]
+    card = create_draft(client)
+    control = bind_card(client, card, 102)
+
+    def interrupt(*args):
+        raise DependencyUnavailable("Имитация сбоя после фиксации решения")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime.approvals, "_resume", interrupt)
+        assert click(client, control, 102, 1200, "confirm").status_code == 503
+    assert calls == []
+    if expired:
+        instant[0] += runtime.settings.approval_ttl_seconds + 1
+    recovered = click(client, control, 102, 1200, "confirm")
+    if expired:
+        assert recovered.status_code == 409
+        assert calls == []
+    else:
+        assert recovered.raise_for_status().json()["status"] == "submitted"
+        assert len(calls) == 1
+    events = runtime.cases.get(card["case_id"])["events"]
+    assert sum(event["kind"] == "action_decision" for event in events) == 1
+
+
+def generate_draft(client, description):
+    """Запустить генерацию через обычный контракт Telegram-черновиков."""
+    menu = draft_call(client, "menu").raise_for_status().json()
+    assert menu["can_generate"]
+    token = bind_card(client, menu, 100)
+    prompt = click(client, token, 100, 1000, "generate").raise_for_status().json()
+    bind_card(client, prompt, 101)
+    return (
+        draft_call(
+            client, "reply", message_id=101, update_id=1001, text=f"+79991234567 sms\n{description}"
+        )
+        .raise_for_status()
+        .json()
+    )
+
+
+def test_telegram_model_receives_only_filtered_description(telegram_drafts):
+    """Модель видит отфильтрованную задачу и канал, отправка ждёт сотрудника."""
+    client, runtime, calls = telegram_drafts
+    runtime.settings.chat_provider = "ollama"
+    prompts = []
+
+    class Chat:
+        def bind(self, **kwargs):
+            assert kwargs["num_predict"] <= 300 and kwargs["reasoning"] is False
+            return self
+
+        def invoke(self, messages):
+            prompts.append(json.loads(messages[-1].content))
+            return AIMessage(content="Ваше обращение принято.")
+
+    runtime.chat = Chat()
+    result = generate_draft(client, "Сообщи о приёме. Тест +79990000000 SYNTH_SECRET_1234567.")
+    assert prompts == [{"task": "Сообщи о приёме. Тест [телефон] [секрет].", "channel": "sms"}]
+    assert result["status"] == "pending" and result["text"] == "Ваше обращение принято."
+    assert result["phone"] == "+79991234567"
+    assert calls == []
+
+
+@pytest.mark.integration
+def test_telegram_draft_with_local_ollama(telegram_drafts):
+    """Проверить генерацию через локальную Ollama с синтетическим уведомлением."""
+    model = os.getenv("SUPPORT_TEST_TELEGRAM_OLLAMA_MODEL")
+    if not model:
+        pytest.skip("Укажите SUPPORT_TEST_TELEGRAM_OLLAMA_MODEL для локального прогона")
+    client, runtime, calls = telegram_drafts
+    settings = Settings(
+        _env_file=None,
+        **{
+            **runtime.settings.model_dump(),
+            "chat_provider": "ollama",
+            "chat_model": model,
+            "chat_base_url": os.getenv(
+                "SUPPORT_TEST_TELEGRAM_OLLAMA_URL", "http://127.0.0.1:11434"
+            ),
+        },
+    )
+    runtime.settings.chat_provider = "ollama"
+    runtime.chat = build_chat(settings)
+    result = generate_draft(client, "Сообщи клиенту, что его обращение принято.")
+    assert result["status"] == "pending"
+    assert "обращени" in result["text"].casefold()
+    assert result["phone"] == "+79991234567"
     assert calls == []

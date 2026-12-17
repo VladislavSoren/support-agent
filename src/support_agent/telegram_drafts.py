@@ -439,7 +439,11 @@ class TelegramDrafts:
         data_policy = runtime.data_policy
         try:
             result = (
-                runtime.chat.bind(num_predict=min(300, runtime.settings.response_tokens))
+                runtime.chat.bind(
+                    num_predict=min(300, runtime.settings.response_tokens),
+                    num_ctx=runtime.settings.context_tokens,
+                    reasoning=False,
+                )
                 .invoke(
                     [
                         SystemMessage(content=DRAFT_SYSTEM_PROMPT),

@@ -186,7 +186,9 @@ def telegram_router(settings: Settings, authorize_employee: Callable[..., Actor]
     draft_service = Depends(drafts)
 
     @router.post("/bot/drafts/menu", response_model=TelegramDraftMenu, dependencies=bot)
-    def draft_menu(payload: DraftMenuInput, service: TelegramDrafts = draft_service):
+    def draft_menu(
+        payload: DraftMenuInput, service: TelegramDrafts = draft_service
+    ) -> TelegramDraftMenu:
         """Выпустить карточку выбора способа подготовки текста."""
         return service.menu(
             payload.telegram_user_id, str(payload.case_id) if payload.case_id else None
@@ -195,7 +197,7 @@ def telegram_router(settings: Settings, authorize_employee: Callable[..., Actor]
     @router.post("/bot/drafts/show", response_model=TelegramDraftCard, dependencies=bot)
     def draft_show(
         payload: DraftShowInput, response: Response, service: TelegramDrafts = draft_service
-    ):
+    ) -> TelegramDraftCard:
         """Показать версию своего черновика и кнопку подтверждения."""
         response.headers["Cache-Control"] = "no-store"
         return service.show(payload.telegram_user_id, str(payload.draft_id))
@@ -212,7 +214,7 @@ def telegram_router(settings: Settings, authorize_employee: Callable[..., Actor]
     )
     def draft_button(
         payload: DraftButtonInput, response: Response, service: TelegramDrafts = draft_service
-    ):
+    ) -> TelegramDraftPrompt | TelegramDraftResult:
         """Открыть шаг ввода, изменить карточку или подтвердить показанную версию."""
         response.headers["Cache-Control"] = "no-store"
         try:
@@ -229,7 +231,7 @@ def telegram_router(settings: Settings, authorize_employee: Callable[..., Actor]
     @router.post("/bot/drafts/reply", response_model=TelegramDraftCard, dependencies=bot)
     def draft_reply(
         payload: DraftReplyInput, response: Response, service: TelegramDrafts = draft_service
-    ):
+    ) -> TelegramDraftCard:
         """Сохранить введённые поля и показать актуальную карточку."""
         response.headers["Cache-Control"] = "no-store"
         try:
