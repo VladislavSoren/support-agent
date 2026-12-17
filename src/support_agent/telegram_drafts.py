@@ -440,9 +440,14 @@ class TelegramDrafts:
         try:
             result = (
                 runtime.chat.bind(
-                    num_predict=min(300, runtime.settings.response_tokens),
-                    num_ctx=runtime.settings.context_tokens,
+                    options={
+                        "num_predict": min(300, runtime.settings.response_tokens),
+                        "num_ctx": runtime.settings.context_tokens,
+                        "temperature": 0,
+                    },
+                    format="",
                     reasoning=False,
+                    stream=False,
                 )
                 .invoke(
                     [

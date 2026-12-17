@@ -472,7 +472,9 @@ def test_telegram_model_receives_only_filtered_description(telegram_drafts):
 
     class Chat:
         def bind(self, **kwargs):
-            assert kwargs["num_predict"] <= 300 and kwargs["reasoning"] is False
+            assert kwargs["options"]["num_predict"] <= 300
+            assert kwargs["reasoning"] is False
+            assert kwargs["format"] == "" and kwargs["stream"] is False
             return self
 
         def invoke(self, messages):
